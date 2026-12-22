@@ -104,7 +104,7 @@ void Config::Load() {
         fontFamily = family;
     }
     voiceTokenId = get(L"general", L"voiceTokenId", L"");
-    rate = std::clamp(ParseInt(get(L"general", L"rate", L"0"), 0), -5, 5);
+    rate = std::clamp(ParseInt(get(L"general", L"rate", L"0"), 0), -10, 10);
     sidebarVisible = ParseInt(get(L"general", L"sidebar", L"1"), 1) != 0;
     marginX = std::clamp(ParseInt(get(L"general", L"marginX", L"72"), 72), 8, 600);
     winX = ParseInt(get(L"general", L"winX", L"0"), 0);

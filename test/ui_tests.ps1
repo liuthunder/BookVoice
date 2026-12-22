@@ -299,10 +299,13 @@ try {
     Send-BvHotkey -Hwnd $h -Id 2
     $st = Wait-State $h { param($s) $s.TtsState -eq 0 }
     Check ($st.TtsState -eq 0) '热键 2 停止' "tts=$($st.TtsState)"
+    Check ((Read-Cfg $cfgE 'rate') -eq '-1') '语速命令写入配置 rate=-1' "rate=$(Read-Cfg $cfgE 'rate')"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2107)  # 语速：极速（10）
+    Start-Sleep -Milliseconds 150
+    Check ((Read-Cfg $cfgE 'rate') -eq '10') '更快速率命令写入配置 rate=10' "rate=$(Read-Cfg $cfgE 'rate')"
 } finally {
     Close-Bv $inst
 }
-Check ((Read-Cfg $cfgE 'rate') -eq '-1') '语速命令写入配置 rate=-1' "rate=$(Read-Cfg $cfgE 'rate')"
 Check ((Read-Cfg $cfgE 'fontFamily') -eq 'SimSun') '字体命令写入配置 fontFamily=SimSun' "fontFamily=$(Read-Cfg $cfgE 'fontFamily')"
 $vid = Read-Cfg $cfgE 'voiceTokenId'
 Check (-not [string]::IsNullOrEmpty($vid)) '语音命令写入配置 voiceTokenId' "voiceTokenId=$vid"

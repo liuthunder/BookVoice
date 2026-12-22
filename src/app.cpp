@@ -90,8 +90,8 @@ const wchar_t* const kFontFamilies[][2] = {
     {L"KaiTi", L"楷体"},
 };
 
-const int kRateValues[5] = {-3, -1, 0, 2, 4};
-const wchar_t* const kRateLabels[5] = {L"很慢", L"慢", L"正常", L"快", L"很快"};
+const int kRateValues[] = {-3, -1, 0, 2, 4, 6, 8, 10};
+const wchar_t* const kRateLabels[] = {L"很慢", L"慢", L"正常", L"快", L"很快", L"更快", L"飞快", L"极速"};
 
 D2D1_COLOR_F ColorOf(UINT32 rgb, float alpha = 1.0f) {
     return D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
@@ -1967,10 +1967,10 @@ void MainWindow::ScrollToHighlight() {
 }
 
 void MainWindow::SetRate(int rate) {
-    config_.rate = std::clamp(rate, -5, 5);
+    config_.rate = std::clamp(rate, -10, 10);
     tts_.SetRate(config_.rate);
     config_.Save();
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < static_cast<int>(std::size(kRateValues)); ++i) {
         if (kRateValues[i] == config_.rate) {
             SetStatus(std::wstring(L"语速：") + kRateLabels[i], 2000);
             return;
@@ -2092,7 +2092,7 @@ void MainWindow::ShowButtonMenu(int buttonId) {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, kCmdVoiceBase, L"语音引擎不可用");
         }
     } else if (buttonId == kCmdRateMenu) {
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < static_cast<int>(std::size(kRateValues)); ++i) {
             const UINT flags = MF_STRING | (config_.rate == kRateValues[i] ? MF_CHECKED : 0);
             AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdRateBase + i), kRateLabels[i]);
         }
@@ -2326,7 +2326,7 @@ void MainWindow::ExecuteCommand(int id) {
         }
         return;
     }
-    if (id >= kCmdRateBase && id < kCmdRateBase + 5) {
+    if (id >= kCmdRateBase && id < kCmdRateBase + static_cast<int>(std::size(kRateValues))) {
         SetRate(kRateValues[id - kCmdRateBase]);
         return;
     }
