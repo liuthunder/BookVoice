@@ -106,6 +106,7 @@ void Config::Load() {
     voiceTokenId = get(L"general", L"voiceTokenId", L"");
     rate = std::clamp(ParseInt(get(L"general", L"rate", L"0"), 0), -5, 5);
     sidebarVisible = ParseInt(get(L"general", L"sidebar", L"1"), 1) != 0;
+    marginX = std::clamp(ParseInt(get(L"general", L"marginX", L"72"), 72), 8, 600);
     winX = ParseInt(get(L"general", L"winX", L"0"), 0);
     winY = ParseInt(get(L"general", L"winY", L"0"), 0);
     winW = std::clamp(ParseInt(get(L"general", L"winW", L"1180"), 1180), 720, 10000);
@@ -157,6 +158,7 @@ bool Config::Save() const {
     out += L"voiceTokenId=" + voiceTokenId + L"\r\n";
     out += L"rate=" + std::to_wstring(rate) + L"\r\n";
     out += L"sidebar=" + std::wstring(sidebarVisible ? L"1" : L"0") + L"\r\n";
+    out += L"marginX=" + std::to_wstring(marginX) + L"\r\n";
     out += L"winX=" + std::to_wstring(winX) + L"\r\n";
     out += L"winY=" + std::to_wstring(winY) + L"\r\n";
     out += L"winW=" + std::to_wstring(winW) + L"\r\n";

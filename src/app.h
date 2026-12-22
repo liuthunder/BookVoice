@@ -34,6 +34,8 @@ enum BvQueryMessage : UINT {
     WM_BV_QUERY_SIDEBAR = WM_APP + 109,        // 1 = 目录侧栏可见
     WM_BV_QUERY_SCROLL = WM_APP + 110,         // 当前滚动位置（DIP 取整）
     WM_BV_QUERY_HOTKEY_OK = WM_APP + 111,      // bit0 切换热键，bit1 停止热键
+    WM_BV_QUERY_MARGIN_X = WM_APP + 112,       // 左右留白设置（DIP）
+    WM_BV_QUERY_CONTENT_LEFT = WM_APP + 113,   // 正文列左边缘（相对内容视图，DIP 取整）
 };
 
 class MainWindow {
@@ -135,13 +137,14 @@ class MainWindow {
 
   // --- 菜单与命令 ---
   void ExecuteCommand(int id);
-  void ShowMoreMenu();
+  void ShowButtonMenu(int buttonId);
   void ShowContextMenu(int clientX, int clientY);
   void ShowAboutDialog();
   void ToggleFullscreen();
   void ToggleSidebar();
   void ChangeFontSize(int delta);
   void ChangeFontFamily(const std::wstring& family);
+  void SetMarginX(int margin);
   void TogglePlaybackFromUi();
 
   // --- 输入 ---
@@ -214,7 +217,6 @@ class MainWindow {
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtSmall_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtSmallRight_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtSmallCenter_;
-  Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtTitle_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtToc_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtTocBold_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtSidebarHeader_;
@@ -246,8 +248,6 @@ class MainWindow {
   float contentBottom_ = 0.0f;
   std::vector<Button> buttons_;
   std::vector<std::wstring> buttonLabels_;  // 每个按钮的绘制文本（可随状态变化）
-  float titleX_ = 0.0f;
-  float titleW_ = 0.0f;
   D2D1_RECT_F welcomeOpenRect_{};
   std::vector<D2D1_RECT_F> recentRects_;
   D2D1_RECT_F welcomeLogoRect_{};

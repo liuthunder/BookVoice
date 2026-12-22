@@ -39,6 +39,8 @@ $script:Queries = @{
     Sidebar        = $script:WM_APP + 109
     Scroll         = $script:WM_APP + 110
     HotkeyOk       = $script:WM_APP + 111
+    MarginX        = $script:WM_APP + 112
+    ContentLeft    = $script:WM_APP + 113
 }
 
 function Get-BvWindow {
@@ -91,7 +93,7 @@ function Get-BvQuery {
 function Get-BvState {
     param([IntPtr]$Hwnd)
     $o = [ordered]@{}
-    foreach ($k in @('Loaded','TtsState','Chapter','ChapterCount','Percent','Utterance','UtteranceCount','FontSize','Sidebar','Scroll','HotkeyOk')) {
+    foreach ($k in @('Loaded','TtsState','Chapter','ChapterCount','Percent','Utterance','UtteranceCount','FontSize','Sidebar','Scroll','HotkeyOk','MarginX','ContentLeft')) {
         $o[$k] = Get-BvQuery -Hwnd $Hwnd -Name $k
     }
     return $o

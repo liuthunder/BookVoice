@@ -100,6 +100,7 @@ try {
     Check ($st.Loaded -eq 0) '未打开文件时显示欢迎页（Loaded=0）' "Loaded=$($st.Loaded)"
     Check ($st.FontSize -eq 20) '默认字号 20' "FontSize=$($st.FontSize)"
     Check ($st.Sidebar -eq 1) '默认显示目录侧栏' "Sidebar=$($st.Sidebar)"
+    Check ($st.MarginX -eq 72) '默认左右留白 72' "MarginX=$($st.MarginX)"
 } finally {
     Close-Bv $inst
 }
@@ -157,6 +158,15 @@ try {
     $s6 = Get-BvState $h
     Check ($s6.FontSize -eq 20) 'A- 按钮命令缩小字号回 20' "FontSize=$($s6.FontSize)"
 
+    Check ($s6.MarginX -eq 72 -and $s6.ContentLeft -eq 72) '默认左右留白 72（正文列左边缘=72）' "MarginX=$($s6.MarginX) Left=$($s6.ContentLeft)"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2303)  # 边距：宽（112）
+    $s9 = Get-BvState $h
+    Check ($s9.MarginX -eq 112 -and $s9.ContentLeft -eq 112) '边距命令设置左右留白 112 且正文列左边缘=112' "MarginX=$($s9.MarginX) Left=$($s9.ContentLeft)"
+    Check ((Read-Cfg $cfgC 'marginX') -eq '112') '左右留白写入配置 marginX=112' "marginX=$(Read-Cfg $cfgC 'marginX')"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2302)  # 边距：标准（72）
+    $s10 = Get-BvState $h
+    Check ($s10.MarginX -eq 72 -and $s10.ContentLeft -eq 72) '边距恢复标准 72' "MarginX=$($s10.MarginX) Left=$($s10.ContentLeft)"
+
     Send-BvKey -Hwnd $h -Vk $VK_TAB
     $s7 = Get-BvState $h
     Check ($s7.Sidebar -eq 0) 'Tab 隐藏目录侧栏' "Sidebar=$($s7.Sidebar)"
@@ -182,6 +192,12 @@ try {
     Send-BvKey -Hwnd $h -Vk $VK_LEFT
     $st = Wait-State $h { param($s) $s.Chapter -eq 1 }
     Check ($st.Chapter -eq 1) 'LEFT 返回上一章' "Chapter=$($st.Chapter)"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 1008)  # 工具栏“上一章”
+    $st = Wait-State $h { param($s) $s.Chapter -eq 0 }
+    Check ($st.Chapter -eq 0) '工具栏“上一章”按钮命令切回上一章' "Chapter=$($st.Chapter)"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 1009)  # 工具栏“下一章”
+    $st = Wait-State $h { param($s) $s.Chapter -eq 1 }
+    Check ($st.Chapter -eq 1) '工具栏“下一章”按钮命令切到下一章' "Chapter=$($st.Chapter)"
 } finally {
     Close-Bv $inst
 }

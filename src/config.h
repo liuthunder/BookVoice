@@ -35,6 +35,7 @@ class Config {
   std::wstring voiceTokenId;
   int rate = 0;
   bool sidebarVisible = true;
+  int marginX = 72;  // 正文左右留白（DIP）
   int winX = 0;
   int winY = 0;
   int winW = 1180;

@@ -105,7 +105,7 @@ void ChapterLayout::Clear() {
 
 bool ChapterLayout::MatchesTheme(const ReaderTheme& theme, float viewWidth) const {
     return valid_ && bodySize_ == theme.bodySize && fontFamily_ == theme.fontFamily && codeFamily_ == theme.codeFamily &&
-           std::fabs(viewWidth_ - viewWidth) < 0.5f;
+           std::fabs(marginX_ - theme.marginX) < 0.5f && std::fabs(viewWidth_ - viewWidth) < 0.5f;
 }
 
 void ChapterLayout::Build(const Chapter& chapter, IDWriteFactory* dwrite, const ReaderTheme& theme, float viewWidth) {
@@ -117,9 +117,12 @@ void ChapterLayout::Build(const Chapter& chapter, IDWriteFactory* dwrite, const 
     valid_ = true;
 
     const float body = theme.bodySize;
-    const float sidePad = 44.0f;
-    contentWidth_ = std::min(theme.maxContentWidth, std::max(220.0f, viewWidth - sidePad * 2.0f));
-    contentLeft_ = std::max(20.0f, (viewWidth - contentWidth_) * 0.5f);
+    // 正文列 = 视图宽度减去左右留白；留白由主题 marginX 决定（用户可在工具栏“边距”里调整）。
+    // 视图过窄时保证正文列至少 220 DIP 并水平居中。
+    const float sidePad = std::max(8.0f, theme.marginX);
+    marginX_ = sidePad;
+    contentWidth_ = std::max(220.0f, viewWidth - sidePad * 2.0f);
+    contentLeft_ = std::max(12.0f, (viewWidth - contentWidth_) * 0.5f);
     topPadding_ = 26.0f;
     bottomPadding_ = 56.0f;
 

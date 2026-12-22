@@ -40,6 +40,10 @@ enum CommandId : int {
     kCmdNextChapter = 1009,
     kCmdFullscreen = 1010,
     kCmdExit = 1011,
+    kCmdMarginMenu = 1012,  // 工具栏“边距”下拉菜单
+    kCmdRateMenu = 1013,    // 工具栏“语速”下拉菜单
+    kCmdVoiceMenu = 1014,   // 工具栏“语音”下拉菜单
+    kCmdFontMenu = 1015,    // 工具栏“字体”下拉菜单
     kCmdReadFromHere = 1101,
     kCmdPauseResume = 1102,
     kCmdStopTts2 = 1103,
@@ -48,6 +52,16 @@ enum CommandId : int {
     kCmdVoiceBase = 2000,  // +0 自动，+1..n 对应语音
     kCmdRateBase = 2100,   // +下标（0..4）
     kCmdFontBase = 2200,   // +下标（字体族）
+    kCmdMarginBase = 2300, // +下标（左右留白预设）
+};
+
+// 正文左右留白预设（DIP），工具“边距”菜单按此顺序列出。
+struct MarginPreset {
+    int dip;
+    const wchar_t* label;
+};
+const MarginPreset kMarginPresets[] = {
+    {16, L"很窄"}, {40, L"窄"}, {72, L"标准"}, {112, L"宽"}, {160, L"更宽"}, {240, L"超宽"},
 };
 
 // 暖纸色主题
@@ -444,7 +458,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     }
-    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_HOTKEY_OK) {
+    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_CONTENT_LEFT) {
         switch (msg) {
             case WM_BV_QUERY_LOADED:
                 return hasDoc_ ? 1 : 0;
@@ -468,6 +482,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return static_cast<LRESULT>(std::lround(scrollY_));
             case WM_BV_QUERY_HOTKEY_OK:
                 return (hotkeyToggleOk_ ? 1 : 0) | (hotkeyStopOk_ ? 2 : 0);
+            case WM_BV_QUERY_MARGIN_X:
+                return config_.marginX;
+            case WM_BV_QUERY_CONTENT_LEFT:
+                return (layout_ && layout_->IsValid()) ? static_cast<LRESULT>(std::lround(layout_->ContentLeft())) : -1;
             default:
                 break;
         }
@@ -536,8 +554,6 @@ void MainWindow::CreateUiFormats() {
          false, fmtSmallRight_);
     make(12.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false,
          false, fmtSmallCenter_);
-    make(15.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false,
-         true, fmtTitle_);
     make(13.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false,
          true, fmtToc_);
     make(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false,
@@ -722,51 +738,55 @@ void MainWindow::UpdateLayout() {
 void MainWindow::BuildButtons() {
     buttons_.clear();
     const float btnH = 34.0f;
-    const float gap = 8.0f;
+    const float gap = 6.0f;
     const float y = (topBarH_ - btnH) * 0.5f;
-    const float left = 18.0f;
-    const float right = 18.0f;
+    const float left = 14.0f;
+    const float right = 14.0f;
 
     float lx = left;
-    if (hasDoc_) {
-        buttons_.push_back({kCmdToggleSidebar, L"目录", D2D1::RectF(lx, y, lx + 62.0f, y + btnH), false});
-        lx += 62.0f + gap;
-    }
-    buttons_.push_back({kCmdOpen, L"打开", D2D1::RectF(lx, y, lx + 62.0f, y + btnH), false});
+    auto addLeft = [&](int id, const std::wstring& label, float w, bool accent) {
+        buttons_.push_back({id, label, D2D1::RectF(lx, y, lx + w, y + btnH), accent});
+        lx += w + gap;
+    };
 
+    // 右侧按钮从右往左排布：
+    //   A−  A+  边距▾  字体▾  语音▾  语速▾  ▶朗读  ■停止  全屏  更多
     float rx = clientW_ - right;
+    float rightStart = rx;
     auto addRight = [&](int id, const std::wstring& label, float w, bool accent) {
         rx -= w;
         buttons_.push_back({id, label, D2D1::RectF(rx, y, rx + w, y + btnH), accent});
+        rightStart = rx;
         rx -= gap;
     };
-    addRight(kCmdMore, L"更多", 62.0f, false);
+    addRight(kCmdMore, L"更多", 56.0f, false);
+    addRight(kCmdFullscreen, L"全屏", 56.0f, false);
     if (hasDoc_) {
-        addRight(kCmdStopTts, L"■ 停止", 72.0f, false);
+        addRight(kCmdStopTts, L"■ 停止", 68.0f, false);
         std::wstring ttsLabel = L"▶ 朗读";
         if (ttsState_ == TtsState::Playing) {
             ttsLabel = L"Ⅱ 暂停";
         } else if (ttsState_ == TtsState::Paused) {
             ttsLabel = L"▶ 继续";
         }
-        addRight(kCmdToggleTts, ttsLabel, 96.0f, true);
-        addRight(kCmdFontInc, L"A+", 46.0f, false);
-        addRight(kCmdFontDec, L"A−", 46.0f, false);
+        addRight(kCmdToggleTts, ttsLabel, 88.0f, true);
+        addRight(kCmdRateMenu, L"语速 ▾", 64.0f, false);
+        addRight(kCmdVoiceMenu, L"语音 ▾", 64.0f, false);
+        addRight(kCmdFontMenu, L"字体 ▾", 64.0f, false);
+        addRight(kCmdMarginMenu, L"边距 ▾", 64.0f, false);
+        addRight(kCmdFontInc, L"A+", 40.0f, false);
+        addRight(kCmdFontDec, L"A−", 40.0f, false);
     }
 
-    // 标题居中区域 = 左侧按钮末尾与右侧按钮开头之间
-    float leftEnd = left;
-    float rightStart = clientW_ - right;
-    const float mid = clientW_ * 0.5f;
-    for (const auto& b : buttons_) {
-        if (b.rect.left < mid) {
-            leftEnd = std::max(leftEnd, b.rect.right);
-        } else {
-            rightStart = std::min(rightStart, b.rect.left);
-        }
+    // 左侧：目录、打开；窗口足够宽时再追加“上一章 / 下一章”（窄窗口自动收起，避免与右侧按钮重叠）
+    if (hasDoc_) {
+        addLeft(kCmdToggleSidebar, L"目录", 56.0f, false);
     }
-    titleX_ = leftEnd + 14.0f;
-    titleW_ = std::max(0.0f, rightStart - 14.0f - titleX_);
+    addLeft(kCmdOpen, L"打开", 56.0f, false);
+    if (hasDoc_ && rightStart - lx >= 60.0f * 2 + gap + 8.0f) {
+        addLeft(kCmdPrevChapter, L"上一章", 60.0f, false);
+        addLeft(kCmdNextChapter, L"下一章", 60.0f, false);
+    }
 }
 
 void MainWindow::UpdateWelcomeLayout() {
@@ -863,7 +883,7 @@ void MainWindow::EnsureLayout() {
     theme.bodySize = static_cast<float>(config_.fontSize);
     theme.fontFamily = config_.fontFamily;
     theme.codeFamily = L"Consolas";
-    theme.maxContentWidth = 760.0f;
+    theme.marginX = static_cast<float>(config_.marginX);
     if (layoutChapter_ != chapter_ || !layout_->MatchesTheme(theme, contentAreaW_)) {
         layout_->Build(doc_.chapters[static_cast<size_t>(chapter_)], dwrite_.Get(), theme, contentAreaW_);
         layoutChapter_ = chapter_;
@@ -1033,11 +1053,7 @@ void MainWindow::PaintTopBar() {
     rt_->FillRectangle(D2D1::RectF(0, 0, clientW_, topBarH_), brushSurface_.Get());
     rt_->FillRectangle(D2D1::RectF(0, topBarH_ - 1.0f, clientW_, topBarH_), brushBorder_.Get());
 
-    const std::wstring title = hasDoc_ ? doc_.title : std::wstring(kAppName);
-    if (titleW_ > 40.0f) {
-        DrawTextInRect(title, D2D1::RectF(titleX_, 0, titleX_ + titleW_, topBarH_), fmtTitle_.Get(), brushText_.Get());
-    }
-
+    // 工具栏只放按钮，不再显示文件标题（书名显示在窗口标题栏和状态栏）
     for (const auto& b : buttons_) {
         const bool hovered = (hoverButtonId_ == b.id);
         const bool pressed = (pressedButtonId_ == b.id);
@@ -1810,6 +1826,26 @@ void MainWindow::ChangeFontFamily(const std::wstring& family) {
     SetStatus(L"字体已切换", 1800);
 }
 
+void MainWindow::SetMarginX(int margin) {
+    margin = std::clamp(margin, 8, 600);
+    const bool changed = (margin != config_.marginX);
+    if (changed) {
+        config_.marginX = margin;
+        config_.Save();
+        if (hasDoc_) {
+            RelayoutPreservingPosition();
+        }
+    }
+    std::wstring msg = L"左右留白：" + std::to_wstring(margin);
+    for (const auto& p : kMarginPresets) {
+        if (p.dip == margin) {
+            msg = std::wstring(L"左右留白：") + p.label + L"（" + std::to_wstring(margin) + L"）";
+            break;
+        }
+    }
+    SetStatus(msg, 1800);
+}
+
 void MainWindow::ToggleSidebar() {
     if (!hasDoc_) {
         return;
@@ -1841,55 +1877,57 @@ void MainWindow::ToggleFullscreen() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::ShowMoreMenu() {
+void MainWindow::ShowButtonMenu(int buttonId) {
     HMENU menu = CreatePopupMenu();
     if (menu == nullptr) {
         return;
     }
 
-    // 语音子菜单
-    HMENU voiceMenu = CreatePopupMenu();
-    const bool ttsOk = EnsureTts();
-    if (ttsOk) {
-        AppendMenuW(voiceMenu, MF_STRING | (config_.voiceTokenId.empty() ? MF_CHECKED : 0), kCmdVoiceBase,
-                    L"自动（优先中文语音）");
-        AppendMenuW(voiceMenu, MF_SEPARATOR, 0, nullptr);
-        const auto& voices = tts_.Voices();
-        for (int i = 0; i < static_cast<int>(voices.size()) && i < 64; ++i) {
-            const UINT flags = MF_STRING | (config_.voiceTokenId == voices[static_cast<size_t>(i)].tokenId ? MF_CHECKED : 0);
-            AppendMenuW(voiceMenu, flags, static_cast<UINT_PTR>(kCmdVoiceBase + 1 + i),
-                        voices[static_cast<size_t>(i)].name.c_str());
+    if (buttonId == kCmdVoiceMenu) {
+        // 朗读语音列表
+        const bool ttsOk = EnsureTts();
+        if (ttsOk) {
+            AppendMenuW(menu, MF_STRING | (config_.voiceTokenId.empty() ? MF_CHECKED : 0), kCmdVoiceBase,
+                        L"自动（优先中文语音）");
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            const auto& voices = tts_.Voices();
+            for (int i = 0; i < static_cast<int>(voices.size()) && i < 64; ++i) {
+                const UINT flags =
+                    MF_STRING | (config_.voiceTokenId == voices[static_cast<size_t>(i)].tokenId ? MF_CHECKED : 0);
+                AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdVoiceBase + 1 + i),
+                            voices[static_cast<size_t>(i)].name.c_str());
+            }
+        } else {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, kCmdVoiceBase, L"语音引擎不可用");
+        }
+    } else if (buttonId == kCmdRateMenu) {
+        for (int i = 0; i < 5; ++i) {
+            const UINT flags = MF_STRING | (config_.rate == kRateValues[i] ? MF_CHECKED : 0);
+            AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdRateBase + i), kRateLabels[i]);
+        }
+    } else if (buttonId == kCmdFontMenu) {
+        for (int i = 0; i < static_cast<int>(sizeof(kFontFamilies) / sizeof(kFontFamilies[0])); ++i) {
+            const UINT flags = MF_STRING | (config_.fontFamily == kFontFamilies[i][0] ? MF_CHECKED : 0);
+            AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdFontBase + i), kFontFamilies[i][1]);
+        }
+    } else if (buttonId == kCmdMarginMenu) {
+        for (int i = 0; i < static_cast<int>(sizeof(kMarginPresets) / sizeof(kMarginPresets[0])); ++i) {
+            const UINT flags = MF_STRING | (config_.marginX == kMarginPresets[i].dip ? MF_CHECKED : 0);
+            const std::wstring label =
+                std::wstring(kMarginPresets[i].label) + L"（" + std::to_wstring(kMarginPresets[i].dip) + L"）";
+            AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdMarginBase + i), label.c_str());
         }
     } else {
-        AppendMenuW(voiceMenu, MF_STRING | MF_GRAYED, kCmdVoiceBase, L"语音引擎不可用");
+        // “更多”：低频项
+        AppendMenuW(menu, MF_STRING, kCmdAbout, L"使用说明与快捷键\tF1");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kCmdExit, L"退出");
     }
 
-    // 语速子菜单
-    HMENU rateMenu = CreatePopupMenu();
-    for (int i = 0; i < 5; ++i) {
-        const UINT flags = MF_STRING | (config_.rate == kRateValues[i] ? MF_CHECKED : 0);
-        AppendMenuW(rateMenu, flags, static_cast<UINT_PTR>(kCmdRateBase + i), kRateLabels[i]);
-    }
-
-    // 字体子菜单
-    HMENU fontMenu = CreatePopupMenu();
-    for (int i = 0; i < static_cast<int>(sizeof(kFontFamilies) / sizeof(kFontFamilies[0])); ++i) {
-        const UINT flags = MF_STRING | (config_.fontFamily == kFontFamilies[i][0] ? MF_CHECKED : 0);
-        AppendMenuW(fontMenu, flags, static_cast<UINT_PTR>(kCmdFontBase + i), kFontFamilies[i][1]);
-    }
-
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(voiceMenu), L"朗读语音");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(rateMenu), L"语速");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(fontMenu), L"正文字体");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (fullscreen_ ? MF_CHECKED : 0), kCmdFullscreen, L"全屏\tF11");
-    AppendMenuW(menu, MF_STRING, kCmdAbout, L"使用说明与快捷键");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kCmdExit, L"退出");
-
+    // 菜单锚点：对应工具栏按钮的左下角
     POINT pt{};
     for (const auto& b : buttons_) {
-        if (b.id == kCmdMore) {
+        if (b.id == buttonId) {
             pt.x = static_cast<LONG>((b.rect.left) * scale_);
             pt.y = static_cast<LONG>((b.rect.bottom + 4.0f) * scale_);
             break;
@@ -1988,7 +2026,11 @@ void MainWindow::ExecuteCommand(int id) {
             StopReading();
             return;
         case kCmdMore:
-            ShowMoreMenu();
+        case kCmdMarginMenu:
+        case kCmdRateMenu:
+        case kCmdVoiceMenu:
+        case kCmdFontMenu:
+            ShowButtonMenu(id);
             return;
         case kCmdPrevChapter:
             PrevChapter();
@@ -2084,6 +2126,10 @@ void MainWindow::ExecuteCommand(int id) {
     }
     if (id >= kCmdFontBase && id < kCmdFontBase + static_cast<int>(sizeof(kFontFamilies) / sizeof(kFontFamilies[0]))) {
         ChangeFontFamily(kFontFamilies[id - kCmdFontBase][0]);
+        return;
+    }
+    if (id >= kCmdMarginBase && id < kCmdMarginBase + static_cast<int>(sizeof(kMarginPresets) / sizeof(kMarginPresets[0]))) {
+        SetMarginX(kMarginPresets[id - kCmdMarginBase].dip);
         return;
     }
 }

@@ -15,7 +15,7 @@ struct ReaderTheme {
     float bodySize = 20.0f;
     std::wstring fontFamily = L"Microsoft YaHei";
     std::wstring codeFamily = L"Consolas";
-    float maxContentWidth = 760.0f;
+    float marginX = 72.0f;  // 正文左右留白（DIP）：内容列左/右各留出的空白
 };
 
 enum class BlockDecoration : uint8_t {
@@ -74,6 +74,7 @@ class ChapterLayout {
   float bottomPadding_ = 48.0f;
   float bodySize_ = 20.0f;
   float viewWidth_ = 0.0f;
+  float marginX_ = 0.0f;
   std::wstring fontFamily_;
   std::wstring codeFamily_;
   bool valid_ = false;
