@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "document.h"
+#include "file_assoc.h"
 #include "util.h"
 
 using namespace bv;
@@ -356,6 +357,60 @@ void TestFiles(const std::wstring& samplesDir) {
     }
 }
 
+const RegEntry* FindEntry(const std::vector<RegEntry>& entries, const std::wstring& key, const std::wstring& name) {
+    for (const auto& e : entries) {
+        if (e.key == key && e.name == name) {
+            return &e;
+        }
+    }
+    return nullptr;
+}
+
+void TestFileAssoc() {
+    const std::wstring exe = L"C:\\Apps\\BookVoice\\BookVoice.exe";
+    const auto entries = BuildFileAssociationEntries(exe);
+    const RegEntry* cmd = FindEntry(entries, L"Software\\Classes\\BookVoice.Document\\shell\\open\\command", L"");
+    Check(cmd != nullptr && cmd->value == L"\"C:\\Apps\\BookVoice\\BookVoice.exe\" \"%1\"",
+          "file assoc: progid open command quotes exe and %1");
+    const RegEntry* icon = FindEntry(entries, L"Software\\Classes\\BookVoice.Document\\DefaultIcon", L"");
+    Check(icon != nullptr && icon->value == L"\"C:\\Apps\\BookVoice\\BookVoice.exe\",0", "file assoc: default icon");
+    const RegEntry* appOpen = FindEntry(entries, L"Software\\Classes\\Applications\\BookVoice.exe\\shell\\open\\command", L"");
+    Check(appOpen != nullptr && appOpen->value == cmd->value, "file assoc: Applications\\BookVoice.exe open command");
+    const RegEntry* reg = FindEntry(entries, L"Software\\RegisteredApplications", L"BookVoice");
+    Check(reg != nullptr && reg->value == L"Software\\BookVoice\\Capabilities", "file assoc: RegisteredApplications entry");
+
+    int assocCount = 0;
+    bool allProgIds = true;
+    bool allOpenWith = true;
+    for (const auto& ext : SupportedExtensions()) {
+        const RegEntry* fa = FindEntry(entries, L"Software\\BookVoice\\Capabilities\\FileAssociations", ext);
+        if (fa != nullptr) {
+            ++assocCount;
+            if (fa->value != L"BookVoice.Document") {
+                allProgIds = false;
+            }
+        } else {
+            allProgIds = false;
+        }
+        const RegEntry* ow = FindEntry(entries, L"Software\\Classes\\" + ext + L"\\OpenWithProgids", L"BookVoice.Document");
+        if (ow == nullptr || !ow->noneValue) {
+            allOpenWith = false;
+        }
+        const RegEntry* st = FindEntry(entries, L"Software\\Classes\\Applications\\BookVoice.exe\\SupportedTypes", ext);
+        if (st == nullptr) {
+            allOpenWith = false;
+        }
+    }
+    Check(assocCount == 5 && allProgIds, "file assoc: pdf/epub/txt/md/markdown capabilities");
+    Check(allOpenWith, "file assoc: OpenWithProgids and SupportedTypes for all formats");
+    Check(DefaultAppsSettingsUri() == L"ms-settings:defaultapps?registeredAppUser=BookVoice", "file assoc: settings uri");
+
+    const auto custom = BuildFileAssociationEntries(exe, L"BookVoiceRegTest");
+    const RegEntry* customReg = FindEntry(custom, L"BookVoiceRegTest\\RegisteredApplications", L"BookVoice");
+    Check(customReg != nullptr && customReg->value == L"BookVoiceRegTest\\BookVoice\\Capabilities",
+          "file assoc: custom software root");
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -398,6 +453,7 @@ int wmain(int argc, wchar_t** argv) {
     TestHtml();
     TestUtterances();
     TestFiles(samplesDir);
+    TestFileAssoc();
     printf("\nPassed: %d, Failed: %d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

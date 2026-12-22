@@ -21,6 +21,7 @@ add_library(BookVoiceCore STATIC
     src/html_parser.cpp
     src/epub_reader.cpp
     src/pdf_reader.cpp
+    src/file_assoc.cpp
 )
 
 target_include_directories(BookVoiceCore PUBLIC
@@ -43,7 +44,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "/w"
 )
 
-target_link_libraries(BookVoiceCore PUBLIC "${PDFIUM_DIR}/lib/pdfium.dll.lib")
+target_link_libraries(BookVoiceCore PUBLIC "${PDFIUM_DIR}/lib/pdfium.dll.lib" advapi32 shell32)
 
 # 让可执行文件旁边始终有 pdfium.dll
 function(bookvoice_copy_runtime target)

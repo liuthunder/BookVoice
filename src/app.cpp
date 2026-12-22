@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cwchar>
 
+#include "file_assoc.h"
 #include "resource.h"
 #include "util.h"
 
@@ -44,6 +45,7 @@ enum CommandId : int {
     kCmdRateMenu = 1013,    // 工具栏“语速”下拉菜单
     kCmdVoiceMenu = 1014,   // 工具栏“语音”下拉菜单
     kCmdFontMenu = 1015,    // 工具栏“字体”下拉菜单
+    kCmdRegisterDefault = 1016,  // “更多 → 设为默认打开程序…”
     kCmdReadFromHere = 1101,
     kCmdPauseResume = 1102,
     kCmdStopTts2 = 1103,
@@ -1929,6 +1931,7 @@ void MainWindow::ShowButtonMenu(int buttonId) {
     } else {
         // “更多”：低频项
         AppendMenuW(menu, MF_STRING, kCmdAbout, L"使用说明与快捷键\tF1");
+        AppendMenuW(menu, MF_STRING, kCmdRegisterDefault, L"设为默认打开程序…");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kCmdExit, L"退出");
     }
@@ -2102,6 +2105,24 @@ void MainWindow::ExecuteCommand(int id) {
         case kCmdAbout:
             ShowAboutDialog();
             return;
+        case kCmdRegisterDefault: {
+            wchar_t exeBuf[MAX_PATH * 4]{};
+            const DWORD n = GetModuleFileNameW(nullptr, exeBuf, ARRAYSIZE(exeBuf));
+            const std::wstring exePath(exeBuf, n);
+            std::wstring err;
+            if (!RegisterFileAssociations(exePath, &err)) {
+                MessageBoxW(hwnd_, (L"注册文件关联失败：" + err).c_str(), L"BookVoice", MB_OK | MB_ICONERROR);
+                return;
+            }
+            if (!OpenDefaultAppsSettings()) {
+                MessageBoxW(hwnd_,
+                            L"已注册为 PDF / EPUB / TXT / Markdown 的可选打开程序。\r\n"
+                            L"无法自动打开 Windows 设置，请手动到：设置 → 应用 → 默认应用 → 按文件类型选择 BookVoice。",
+                            L"BookVoice", MB_OK | MB_ICONINFORMATION);
+            }
+            SetStatus(L"已注册文件关联：请在 Windows 设置中按文件类型把默认程序设为 BookVoice", 6000);
+            return;
+        }
         default:
             break;
     }

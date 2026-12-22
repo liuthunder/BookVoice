@@ -407,7 +407,34 @@ if ($other -ne [IntPtr]::Zero) {
 }
 
 # ---------------------------------------------------------------------------
-Write-Host "[8] 真实 PDF 大文件"
+Write-Host "[8] 命令行参数"
+$cfgK = Join-Path $cfgRoot 'K'
+New-Item -ItemType Directory -Path $cfgK -Force | Out-Null
+$spaceDir = Join-Path $cfgRoot 'dir with space'
+New-Item -ItemType Directory -Path $spaceDir -Force | Out-Null
+$spaceFile = Join-Path $spaceDir 'sample copy.md'
+Copy-Item -LiteralPath (Join-Path $samples 'sample.md') -Destination $spaceFile
+$env:BOOKVOICE_CONFIG_DIR = $cfgK
+$env:BOOKVOICE_NO_SINGLE_INSTANCE = '1'
+$p = Start-Process -FilePath $Exe -ArgumentList @('--open', ('"' + $spaceFile + '"')) -PassThru
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+$h = [IntPtr]::Zero
+while ($sw.ElapsedMilliseconds -lt 10000) {
+    $p.Refresh()
+    if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $h = $p.MainWindowHandle; break }
+    Start-Sleep -Milliseconds 100
+}
+try {
+    if ($h -ne [IntPtr]::Zero) { [void](Wait-BvLoaded -Hwnd $h -TimeoutMs 8000) }
+    $st = Get-BvState $h
+    Check ($st.Loaded -eq 1 -and $st.ChapterCount -eq 1 -and $st.UtteranceCount -eq 18) '命令行 --open 打开带空格路径的文件' "Loaded=$($st.Loaded) Ch=$($st.ChapterCount) Utt=$($st.UtteranceCount)"
+} finally {
+    if ($h -ne [IntPtr]::Zero) { Stop-BvInstance -Hwnd $h -Proc $p } elseif (-not $p.HasExited) { try { $p.Kill() } catch {} }
+    $env:BOOKVOICE_NO_SINGLE_INSTANCE = $null
+}
+
+# ---------------------------------------------------------------------------
+Write-Host "[9] 真实 PDF 大文件"
 $bigPdf = 'D:\syn\share\大模型\大模型基础+完整版.pdf'
 if ($Quick) {
     Write-Host '  [SKIP] -Quick 模式跳过真实 PDF 用例' -ForegroundColor Yellow

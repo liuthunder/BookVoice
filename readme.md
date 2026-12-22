@@ -59,7 +59,7 @@ PDF（pdfium 提取文字后按正文重新排版；扫描页会提示“本页�
 ### 运行
 
 - 双击 `dist\BookVoice.exe`（或 `release\BookVoice.exe`），默认自动打开上一次阅读的文件；点“打开”选其他文件，也可以把文件直接拖进窗口。
-- 也可以在命令行带文件：`BookVoice.exe "D:\books\某本书.pdf"`（命令行指定文件时优先打开该文件）。
+- 也可以在命令行带文件：`BookVoice.exe "D:\books\某本书.pdf"`，或 `BookVoice.exe --open "D:\books\某本书.pdf"`（命令行指定文件时优先打开该文件）。也可以把文件直接拖进 BookVoice 窗口打开。
 - 最近阅读会显示在欢迎页；关闭时自动保存当前章节，再次打开同一本书恢复到原处。
 
 ### 鼠标与菜单
@@ -74,7 +74,24 @@ PDF（pdfium 提取文字后按正文重新排版；扫描页会提示“本页�
   - **字体**：微软雅黑 / 宋体 / 等线 / 楷体；
   - **语音**：列出系统 SAPI 语音（默认优先中文）；
   - **语速**：很慢 / 慢 / 正常 / 快 / 很快；
-  - **更多**：使用说明、退出。
+  - **更多**：使用说明、设为默认打开程序…、退出。
+
+### 命令行参数
+
+| 命令 | 作用 |
+| --- | --- |
+| `BookVoice.exe [文件]` | 打开指定文件（PDF / EPUB / TXT / MD）；不带文件时打开上一次阅读的文件 |
+| `BookVoice.exe --open <文件>`（或 `-o <文件>`） | 同上，显式指定文件（路径含空格时请加引号） |
+| `BookVoice.exe --register` | 把 BookVoice 注册为 PDF / EPUB / TXT / MD 的可选打开程序（写入当前用户注册表）后退出 |
+| `BookVoice.exe --default-apps` | 注册并打开 Windows“默认应用”设置页，把 BookVoice 设为默认 |
+| `BookVoice.exe --help` | 弹出命令行用法说明 |
+
+### 设为默认打开程序（PDF / EPUB / TXT / MD）
+
+1. 在 BookVoice 工具栏打开 **更多 → 设为默认打开程序…**（或命令行执行 `BookVoice.exe --default-apps`，或只注册用 `--register`）。
+2. 程序会在当前用户下注册文件关联信息（`BookVoice.Document` ProgID、`Applications\BookVoice.exe`、`Capabilities`、`RegisteredApplications`，并为 `.pdf` `.epub` `.txt` `.md` `.markdown` 添加“打开方式”候选），然后自动打开 Windows 的 **设置 → 应用 → 默认应用**。
+3. 在设置页里把 PDF、EPUB、TXT、MD 的默认程序选为 **BookVoice** 即可（Windows 10/11 出于安全限制不允许程序静默修改默认程序，需要用户在设置里确认一次；也可以右键文件 → 打开方式 → 选择 BookVoice 并勾选“始终使用”）。
+4. 如果 BookVoice.exe 换了位置，再点一次“设为默认打开程序…”即可更新关联路径。
 
 ### 窗口内快捷键
 
@@ -121,7 +138,7 @@ cmake --build build --config RelWithDebInfo
 test_reg.bat
 ```
 
-依次完成：构建（RelWithDebInfo）→ 单元测试（70 项，覆盖 TXT 编码/分章、Markdown、EPUB（nav 与 NCX）、PDF 解析与分句）→ 界面自动化测试（75 项，用自定义查询消息驱动真实窗口，覆盖启动、四种格式、滚动、字号、左右留白、侧栏、朗读状态机与全局热键消息、语音/语速/字体命令、工具栏上一章/下一章命令、位置记忆、自动打开上一次文件、最近阅读、单实例转发、真实大 PDF）。
+依次完成：构建（RelWithDebInfo）→ 单元测试（78 项，覆盖 TXT 编码/分章、Markdown、EPUB（nav 与 NCX）、PDF 解析与分句、文件关联注册项生成）→ 界面自动化测试（76 项，用自定义查询消息驱动真实窗口，覆盖启动、四种格式、滚动、字号、左右留白、侧栏、朗读状态机与全局热键消息、语音/语速/字体命令、工具栏上一章/下一章命令、位置记忆、自动打开上一次文件、最近阅读、单实例转发、命令行 `--open`、真实大 PDF）。
 
 可选参数：`test_reg.bat -nobuild` 跳过构建；`test_reg.bat -quick` 跳过真实大 PDF 用例。
 
@@ -148,6 +165,7 @@ BookVoice/
 │  ├─ layout.h/.cpp     单章排版（IDWriteTextLayout、命中测试、高亮矩形）
 │  ├─ tts.h/.cpp        SAPI 5 朗读封装
 │  ├─ config.h/.cpp     config.ini 读写（设置、最近阅读、阅读位置）
+│  ├─ file_assoc.h/.cpp 文件关联注册（ProgID、打开方式候选、Capabilities、默认应用设置页）
 │  ├─ resource.h        资源 ID（应用图标、欢迎页 logo）
 │  └─ util.h/.cpp       UTF-8/GB18030 解码、字符串、实体解码等工具
 ├─ resources/           图标资源：BookVoice.ico（多尺寸应用图标）、BookVoice.png、BookVoice.rc
