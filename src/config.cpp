@@ -38,11 +38,17 @@ std::wstring Config::ConfigDir() {
     if (n > 0 && n < ARRAYSIZE(envBuf)) {
         return envBuf;
     }
-    wchar_t appData[MAX_PATH]{};
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) {
-        return std::wstring(appData) + L"\\BookVoice";
+    // 绿色软件：配置保存在 BookVoice.exe 所在目录，与程序一起拷贝/移动。
+    std::wstring exePath(32768, L'\0');
+    const DWORD len = GetModuleFileNameW(nullptr, exePath.data(), static_cast<DWORD>(exePath.size()));
+    if (len > 0 && len < exePath.size()) {
+        exePath.resize(len);
+        const size_t slash = exePath.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            return exePath.substr(0, slash);
+        }
     }
-    return L"BookVoice";
+    return L".";
 }
 
 std::wstring Config::ConfigFilePath() {

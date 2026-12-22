@@ -118,7 +118,7 @@ PDF（pdfium 提取文字后按正文重新排版，嵌入图片按位置插入�
 
 ## 配置文件
 
-配置保存在 `%APPDATA%\BookVoice\config.ini`（字号、字体、左右留白 `marginX`、语音、语速、侧栏、窗口位置与大小、最近阅读列表、每本书的阅读位置）。
+绿色软件：配置保存在 `BookVoice.exe` 同目录的 `config.ini`（字号、字体、左右留白 `marginX`、语音、语速、侧栏、窗口位置与大小、最近阅读列表、每本书的阅读位置），整个程序目录拷走即可连同配置一起带走；设置环境变量 `BOOKVOICE_CONFIG_DIR` 可改用指定目录（测试用）。
 
 - 设置环境变量 `BOOKVOICE_CONFIG_DIR=<目录>` 可改用别的配置目录（便携或自动化测试用）。
 - 设置 `BOOKVOICE_NO_SINGLE_INSTANCE=1` 可绕过单实例限制（自动化测试启动独立实例用）。
