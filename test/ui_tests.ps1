@@ -526,9 +526,18 @@ if ($Quick) {
     $h = $inst.Hwnd
     try {
         $st = Get-BvState $h
-        Write-Host "  加载耗时 $([int]$sw.ElapsedMilliseconds) ms"
+        Write-Host "  首屏打开耗时 $([int]$sw.ElapsedMilliseconds) ms（后台继续解析剩余页）"
         Check ($st.Loaded -eq 1) '大 PDF 打开成功' "Loaded=$($st.Loaded)"
         Check ($st.ChapterCount -eq 290) '大 PDF 章节数 = 290（按书签/页拆分）' "ChapterCount=$($st.ChapterCount)"
+        $bgSw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($bgSw.ElapsedMilliseconds -lt 30000) {
+            $loading = Get-BvQuery -Hwnd $h -Name Loading
+            if ($loading -eq 0) { break }
+            Start-Sleep -Milliseconds 30
+        }
+        $st = Get-BvState $h
+        Write-Host "  后台补全完成（总耗时 $([int]$sw.ElapsedMilliseconds) ms）"
+        Check ($st.Loading -eq 0) '大 PDF 后台加载完成' "Loading=$($st.Loading)"
         Check ($st.UtteranceCount -gt 10000) '大 PDF 朗读句数 > 10000' "UtteranceCount=$($st.UtteranceCount)"
     } finally {
         Close-Bv $inst

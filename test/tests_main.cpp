@@ -582,6 +582,88 @@ void TestFileAssoc() {
           "file assoc: custom software root");
 }
 
+void TestPdfProgressive(const std::wstring& samplesDir) {
+    const std::wstring p = samplesDir + L"\\sample.pdf";
+    if (FileExists(p)) {
+        Document full;
+        std::wstring fullErr;
+        const bool fullOk = ParsePdfFile(p, full, fullErr);
+        PdfProgressiveLoader loader;
+        Document doc;
+        bool hasMore = false;
+        std::wstring err;
+        const bool ok = loader.Begin(p, 1, -1, doc, hasMore, err);
+        Check(ok, "pdf progressive: begin " + N(err));
+        if (ok && fullOk && full.chapters.size() >= 2) {
+            Check(doc.chapters.size() == full.chapters.size() && !doc.chapters[0].placeholder &&
+                      doc.chapters[1].placeholder,
+                  "pdf progressive: first page loaded, rest placeholder");
+            Check(hasMore, "pdf progressive: has more pages");
+            bool allOk = true;
+            bool more = true;
+            while (more) {
+                PdfPageBatch batch;
+                if (!loader.NextBatch(8, batch)) {
+                    allOk = false;
+                    break;
+                }
+                ApplyPdfPageBatch(doc, batch);
+                more = !batch.done;
+            }
+            RecountDocumentChars(doc);
+            bool same = allOk && !doc.chapters[1].placeholder && doc.chapters.size() == full.chapters.size() &&
+                        doc.totalChars == full.totalChars && doc.toc.size() == full.toc.size();
+            for (size_t ci = 0; same && ci < full.chapters.size(); ++ci) {
+                const Chapter& a = doc.chapters[ci];
+                const Chapter& b = full.chapters[ci];
+                if (a.title != b.title || a.blocks.size() != b.blocks.size()) {
+                    same = false;
+                    break;
+                }
+                for (size_t bi = 0; bi < a.blocks.size(); ++bi) {
+                    if (a.blocks[bi].style != b.blocks[bi].style || a.blocks[bi].plain != b.blocks[bi].plain) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            Check(same && BuildUtterances(doc).size() == BuildUtterances(full).size(),
+                  "pdf progressive: batches match full parse");
+        } else {
+            printf("SKIP: pdf progressive sample missing or full parse failed\n");
+        }
+    }
+
+    const std::wstring pi = samplesDir + L"\\sample_images.pdf";
+    if (FileExists(pi)) {
+        Document full;
+        std::wstring fullErr;
+        const bool fullOk = ParsePdfFile(pi, full, fullErr);
+        PdfProgressiveLoader loader;
+        Document doc;
+        bool hasMore = true;
+        std::wstring err;
+        const bool ok = loader.Begin(pi, 1, -1, doc, hasMore, err);
+        bool same = ok && fullOk && !hasMore && !doc.loading && doc.chapters.size() == full.chapters.size();
+        for (size_t ci = 0; same && ci < full.chapters.size(); ++ci) {
+            const Chapter& a = doc.chapters[ci];
+            const Chapter& b = full.chapters[ci];
+            if (a.placeholder || a.blocks.size() != b.blocks.size()) {
+                same = false;
+                break;
+            }
+            for (size_t bi = 0; bi < a.blocks.size(); ++bi) {
+                if (a.blocks[bi].style != b.blocks[bi].style || a.blocks[bi].plain != b.blocks[bi].plain ||
+                    a.blocks[bi].imageBytes != b.blocks[bi].imageBytes) {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        Check(same, "pdf progressive: single-page images match full parse");
+    }
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -624,6 +706,7 @@ int wmain(int argc, wchar_t** argv) {
     TestHtml();
     TestUtterances();
     TestFiles(samplesDir);
+    TestPdfProgressive(samplesDir);
     TestImages(samplesDir);
     TestFileAssoc();
     printf("\nPassed: %d, Failed: %d\n", g_pass, g_fail);

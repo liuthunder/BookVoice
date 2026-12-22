@@ -8,7 +8,9 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "config.h"
@@ -41,6 +43,7 @@ enum BvQueryMessage : UINT {
     WM_BV_QUERY_IMAGE_LOADED = WM_APP + 115,   // 当前章节可显示（字节与尺寸有效）的图片数
     WM_BV_QUERY_IMAGE_CACHE = WM_APP + 116,    // 已解码并缓存的位图数量
     WM_BV_QUERY_MEDIA_KEY_OK = WM_APP + 117,   // 1 = 媒体播放/暂停键全局钩子已安装
+    WM_BV_QUERY_LOADING = WM_APP + 118,        // 1 = PDF 剩余页面仍在后台解析
 };
 
 class MainWindow {
@@ -130,6 +133,9 @@ class MainWindow {
   void OpenFile(const std::wstring& path);
   void CloseDocument();
   void SaveCurrentPosition();
+  void StartPdfBackgroundLoad();
+  void OnPdfBatchReady();
+  void CancelPdfLoading();
   void SwitchChapter(int chapter, int block, bool stopReading);
   void JumpToToc(int tocIndex);
   void PrevChapter();
@@ -206,6 +212,13 @@ class MainWindow {
   std::vector<TocRow> tocRows_;
   float tocContentHeight_ = 0.0f;
   std::wstring pendingOpenPath_;
+
+  // PDF 后台分批加载
+  std::unique_ptr<PdfProgressiveLoader> pdfLoader_;
+  std::thread pdfWorker_;
+  std::mutex pdfBatchMutex_;
+  std::vector<PdfPageBatch> pdfPendingBatches_;
+  bool pdfBatchError_ = false;
 
   // 朗读状态
   TtsEngine tts_;

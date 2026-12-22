@@ -308,8 +308,8 @@ void FinalizeDocument(Document& doc, bool rebuildToc) {
             block.docStart = cursor;
             cursor += static_cast<int>(block.plain.size()) + 1;
         }
-        // 去掉空章节（没有任何块且不是唯一章节时）。
-        if (ch.blocks.empty() && doc.chapters.size() > 1) {
+        // 去掉空章节（没有任何块且不是唯一章节时；PDF 渐进加载的占位章节保留）。
+        if (!ch.placeholder && ch.blocks.empty() && doc.chapters.size() > 1) {
             doc.chapters.erase(doc.chapters.begin() + static_cast<long long>(ci));
             --ci;
         }
@@ -337,6 +337,21 @@ void FinalizeDocument(Document& doc, bool rebuildToc) {
             }
         }
     }
+}
+
+void RecountDocumentChars(Document& doc) {
+    int cursor = 0;
+    for (Chapter& ch : doc.chapters) {
+        ch.docStart = cursor;
+        if (ch.placeholder) {
+            continue;
+        }
+        for (Block& block : ch.blocks) {
+            block.docStart = cursor;
+            cursor += static_cast<int>(block.plain.size()) + 1;
+        }
+    }
+    doc.totalChars = std::max(cursor, 1);
 }
 
 void SplitOversizedChapters(Document& doc, int softLimit, int hardLimit) {

@@ -23,10 +23,14 @@ namespace bv {
 namespace {
 
 constexpr UINT kMsgOpenPending = WM_APP + 1;
+constexpr UINT kMsgPdfBatchReady = WM_APP + 2;
 constexpr UINT kMsgMediaPlayPause = WM_APP + 130;
 constexpr UINT_PTR kTimerTtsPoll = 1;
 constexpr int kHotkeyToggle = 1;
 constexpr int kHotkeyStop = 2;
+constexpr int kPdfInitialPages = 4;      // 首屏同步解析的页数
+constexpr int kPdfBgBatchPages = 16;     // 后台每批解析并通知 UI 的页数
+constexpr float kPlaceholderChapterHeight = 1.0f;  // 未加载页占位高度（保证可定位且各页位置唯一）
 
 HHOOK g_mediaKeyHook = nullptr;
 HWND g_mediaKeyHwnd = nullptr;
@@ -149,6 +153,7 @@ std::wstring EscapeMenuLabel(std::wstring s) {
 MainWindow::MainWindow(HINSTANCE instance) : instance_(instance) {}
 
 MainWindow::~MainWindow() {
+    CancelPdfLoading();
     if (iconBig_ != nullptr) {
         DestroyIcon(iconBig_);
     }
@@ -479,6 +484,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DESTROY: {
+            CancelPdfLoading();
             StopReadingSilently();
             if (hotkeyToggleOk_) {
                 UnregisterHotKey(hwnd_, kHotkeyToggle);
@@ -523,11 +529,15 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     }
+    if (msg == kMsgPdfBatchReady) {
+        OnPdfBatchReady();
+        return 0;
+    }
     if (msg == kMsgMediaPlayPause) {
         HandleMediaPlayPause();
         return 0;
     }
-    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_MEDIA_KEY_OK) {
+    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_LOADING) {
         switch (msg) {
             case WM_BV_QUERY_LOADED:
                 return hasDoc_ ? 1 : 0;
@@ -585,6 +595,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             case WM_BV_QUERY_IMAGE_CACHE:
                 return static_cast<LRESULT>(imageCache_.size());
+            case WM_BV_QUERY_LOADING:
+                return (hasDoc_ && doc_.loading) ? 1 : 0;
             default:
                 break;
         }
@@ -1103,22 +1115,35 @@ void MainWindow::EnsureLayout() {
 
     const bool sameTheme = builtLayoutValid_ && builtViewWidth_ == contentAreaW_ && builtBodySize_ == theme.bodySize &&
                            builtMarginX_ == theme.marginX && builtMaxImageH_ == theme.maxImageHeight &&
-                           builtFontFamily_ == theme.fontFamily && builtCodeFamily_ == theme.codeFamily &&
-                           chapterLayouts_.size() == doc_.chapters.size();
-    if (!sameTheme) {
-        // 全文连续滚动：一次性排好所有章节，并记录每章在全文纵向坐标中的起点。
-        chapterLayouts_.clear();
-        chapterLayouts_.resize(doc_.chapters.size());
+                           builtFontFamily_ == theme.fontFamily && builtCodeFamily_ == theme.codeFamily;
+    auto refreshTops = [&]() {
         float y = 0.0f;
-        for (int i = 0; i < static_cast<int>(doc_.chapters.size()); ++i) {
-            auto lay = std::make_unique<ChapterLayout>();
-            lay->Build(doc_.chapters[static_cast<size_t>(i)], dwrite_.Get(), theme, contentAreaW_);
-            const float h = lay->IsValid() ? lay->TotalHeight() : 0.0f;
-            chapterLayouts_[static_cast<size_t>(i)].layout = std::move(lay);
-            chapterLayouts_[static_cast<size_t>(i)].top = y;
+        for (size_t i = 0; i < chapterLayouts_.size(); ++i) {
+            ChapterSlot& slot = chapterLayouts_[i];
+            slot.top = y;
+            float h = 0.0f;
+            if (slot.layout && slot.layout->IsValid()) {
+                h = slot.layout->TotalHeight();
+            } else if (i < doc_.chapters.size() && doc_.chapters[i].placeholder) {
+                h = kPlaceholderChapterHeight;
+            }
             y += h;
         }
         docTotalHeight_ = y;
+    };
+    if (!sameTheme) {
+        // 全文连续滚动：一次性排好所有已加载章节，未解析的 PDF 页只占一个极小高度。
+        chapterLayouts_.clear();
+        chapterLayouts_.resize(doc_.chapters.size());
+        for (int i = 0; i < static_cast<int>(doc_.chapters.size()); ++i) {
+            if (doc_.chapters[static_cast<size_t>(i)].placeholder) {
+                continue;
+            }
+            auto lay = std::make_unique<ChapterLayout>();
+            lay->Build(doc_.chapters[static_cast<size_t>(i)], dwrite_.Get(), theme, contentAreaW_);
+            chapterLayouts_[static_cast<size_t>(i)].layout = std::move(lay);
+        }
+        refreshTops();
         builtViewWidth_ = contentAreaW_;
         builtBodySize_ = theme.bodySize;
         builtMarginX_ = theme.marginX;
@@ -1126,6 +1151,27 @@ void MainWindow::EnsureLayout() {
         builtFontFamily_ = theme.fontFamily;
         builtCodeFamily_ = theme.codeFamily;
         builtLayoutValid_ = true;
+        return;
+    }
+
+    // 同一主题下：后台 PDF 分批到达时只补齐新增/新解析页面的排版，并重算各章起始位置。
+    bool changed = false;
+    if (chapterLayouts_.size() != doc_.chapters.size()) {
+        chapterLayouts_.resize(doc_.chapters.size());
+        changed = true;
+    }
+    for (int i = 0; i < static_cast<int>(doc_.chapters.size()); ++i) {
+        ChapterSlot& slot = chapterLayouts_[static_cast<size_t>(i)];
+        if (slot.layout != nullptr || doc_.chapters[static_cast<size_t>(i)].placeholder) {
+            continue;
+        }
+        auto lay = std::make_unique<ChapterLayout>();
+        lay->Build(doc_.chapters[static_cast<size_t>(i)], dwrite_.Get(), theme, contentAreaW_);
+        slot.layout = std::move(lay);
+        changed = true;
+    }
+    if (changed) {
+        refreshTops();
     }
 }
 
@@ -1380,12 +1426,21 @@ void MainWindow::PaintContent() {
 
     for (int ch = startChapter; ch < static_cast<int>(doc_.chapters.size()); ++ch) {
         const ChapterSlot& slot = chapterLayouts_[static_cast<size_t>(ch)];
-        const ChapterLayout* lay = slot.layout.get();
-        if (!lay || !lay->IsValid()) {
-            continue;
-        }
         if (slot.top > viewGlobalBottom + 4.0f) {
             break;
+        }
+        const ChapterLayout* lay = slot.layout.get();
+        if (!lay || !lay->IsValid()) {
+            if (doc_.chapters[static_cast<size_t>(ch)].placeholder) {
+                const float baseY = contentAreaY_ - viewGlobalTop + slot.top;
+                if (baseY >= contentAreaY_ - 80.0f && baseY <= contentBottom_) {
+                    DrawTextInRect(L"正在后台加载本页…",
+                                   D2D1::RectF(contentAreaX_ + 40.0f, baseY + 36.0f,
+                                               contentAreaX_ + contentAreaW_ - 40.0f, baseY + 72.0f),
+                                   fmtWelcomeSub_.Get(), brushMuted_.Get());
+                }
+            }
+            continue;
         }
         if (slot.top + lay->TotalHeight() < viewGlobalTop - 4.0f) {
             continue;
@@ -1597,11 +1652,25 @@ void MainWindow::OpenFile(const std::wstring& path) {
         SaveCurrentPosition();
     }
     StopReadingSilently();
+    CancelPdfLoading();
 
+    const SavedPosition pos = config_.GetPosition(path);
     HCURSOR oldCursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     Document newDoc;
     std::wstring error;
-    const bool ok = LoadDocumentFile(path, newDoc, error);
+    bool ok = false;
+    bool hasMore = false;
+    std::unique_ptr<PdfProgressiveLoader> loader;
+    if (ExtensionOfLower(path) == L".pdf" && FileExists(path)) {
+        loader = std::make_unique<PdfProgressiveLoader>();
+        const int focusPage = (pos.valid && pos.chapter >= 0) ? pos.chapter : -1;
+        ok = loader->Begin(path, kPdfInitialPages, focusPage, newDoc, hasMore, error);
+        if (!ok) {
+            loader.reset();
+        }
+    } else {
+        ok = LoadDocumentFile(path, newDoc, error);
+    }
     SetCursor(oldCursor);
     if (!ok) {
         std::wstring msg = error.empty() ? L"无法解析该文件。" : error;
@@ -1610,6 +1679,7 @@ void MainWindow::OpenFile(const std::wstring& path) {
         return;
     }
 
+    newDoc.loading = hasMore && loader != nullptr;
     doc_ = std::move(newDoc);
     hasDoc_ = true;
     imageCache_.clear();
@@ -1621,7 +1691,6 @@ void MainWindow::OpenFile(const std::wstring& path) {
 
     int restoreBlock = 0;
     bool restored = false;
-    const SavedPosition pos = config_.GetPosition(path);
     if (pos.valid && pos.chapter >= 0 && pos.chapter < static_cast<int>(doc_.chapters.size())) {
         chapter_ = pos.chapter;
         restoreBlock = std::max(0, pos.block);
@@ -1633,8 +1702,9 @@ void MainWindow::OpenFile(const std::wstring& path) {
     EnsureLayout();
     bool usedSavedScroll = false;
     const float maxScroll = MaxScroll();
-    if (restored && pos.scroll >= 0) {
-        // 优先按连续滚动偏移精确恢复（同一排版下与上次关闭时位置一致）
+    if (restored && pos.scroll >= 0 && !doc_.loading) {
+        // 优先按连续滚动偏移精确恢复（同一排版下与上次关闭时位置一致）。
+        // 后台还在补页时章节位置会移动，改用章节/段落定位，补页时再保持视口锚定。
         scrollY_ = std::clamp(static_cast<float>(pos.scroll), 0.0f, maxScroll);
         ClampScroll();
         usedSavedScroll = true;
@@ -1664,6 +1734,11 @@ void MainWindow::OpenFile(const std::wstring& path) {
                         static_cast<int>(std::lround(std::max(0.0f, scrollY_))));
     config_.Save();
 
+    if (doc_.loading) {
+        pdfLoader_ = std::move(loader);
+        StartPdfBackgroundLoad();
+    }
+
     std::wstring msg = L"已打开《" + doc_.title + L"》";
     if (restored && (chapter_ > 0 || restoreBlock > 0 || scrollY_ > 1.0f)) {
         msg += L"，已恢复上次阅读位置";
@@ -1672,7 +1747,137 @@ void MainWindow::OpenFile(const std::wstring& path) {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void MainWindow::StartPdfBackgroundLoad() {
+    if (!pdfLoader_) {
+        return;
+    }
+    HWND hwnd = hwnd_;
+    pdfWorker_ = std::thread([this, hwnd]() {
+        for (;;) {
+            PdfPageBatch batch;
+            if (!pdfLoader_->NextBatch(kPdfBgBatchPages, batch)) {
+                break;
+            }
+            const bool done = batch.done;
+            {
+                std::lock_guard<std::mutex> lock(pdfBatchMutex_);
+                pdfPendingBatches_.push_back(std::move(batch));
+            }
+            if (hwnd != nullptr) {
+                PostMessageW(hwnd, kMsgPdfBatchReady, 0, 0);
+            }
+            if (done) {
+                break;
+            }
+        }
+    });
+}
+
+void MainWindow::OnPdfBatchReady() {
+    if (!hasDoc_ || !doc_.loading) {
+        std::lock_guard<std::mutex> lock(pdfBatchMutex_);
+        pdfPendingBatches_.clear();
+        return;
+    }
+    std::vector<PdfPageBatch> batches;
+    {
+        std::lock_guard<std::mutex> lock(pdfBatchMutex_);
+        batches.swap(pdfPendingBatches_);
+    }
+    if (batches.empty()) {
+        return;
+    }
+
+    // 记录当前朗读句与视口所在章节内的位置，补页/插入排版后保持不跳。
+    int oldCh = -1;
+    int oldBlock = -1;
+    int oldStart = -1;
+    if (ttsState_ != TtsState::Idle && utterIdx_ >= 0 && utterIdx_ < static_cast<int>(utterances_.size())) {
+        const Utterance& u = utterances_[static_cast<size_t>(utterIdx_)];
+        oldCh = u.chapter;
+        oldBlock = u.block;
+        oldStart = u.start;
+    }
+    const int keepChapter = std::clamp(chapter_, 0, static_cast<int>(doc_.chapters.size()) - 1);
+    const float localY = scrollY_ - ChapterTop(keepChapter);
+
+    bool changed = false;
+    bool done = false;
+    std::wstring firstError;
+    for (auto& batch : batches) {
+        if (ApplyPdfPageBatch(doc_, batch)) {
+            changed = true;
+        }
+        if (!batch.error.empty() && firstError.empty()) {
+            firstError = batch.error;
+        }
+        if (batch.done) {
+            done = true;
+        }
+    }
+
+    if (changed) {
+        RecountDocumentChars(doc_);
+        std::vector<Utterance> nextUtterances = BuildUtterances(doc_);
+        if (oldCh >= 0) {
+            int remapped = -1;
+            for (int i = 0; i < static_cast<int>(nextUtterances.size()); ++i) {
+                const Utterance& u = nextUtterances[static_cast<size_t>(i)];
+                if (u.chapter == oldCh && u.block == oldBlock && u.start == oldStart) {
+                    remapped = i;
+                    break;
+                }
+            }
+            utterIdx_ = remapped;
+            if (remapped < 0) {
+                StopReadingSilently();
+            }
+        }
+        utterances_ = std::move(nextUtterances);
+        EnsureLayout();
+        if (keepChapter >= 0 && keepChapter < static_cast<int>(doc_.chapters.size())) {
+            scrollY_ = ChapterTop(keepChapter) + std::max(0.0f, localY);
+            ClampScroll();
+            chapter_ = keepChapter;
+        }
+    }
+
+    if (done) {
+        doc_.loading = false;
+        if (pdfWorker_.joinable()) {
+            pdfWorker_.join();
+        }
+        pdfLoader_.reset();
+        if (!firstError.empty()) {
+            SetStatus(firstError, 3000);
+        }
+        if (hasDoc_) {
+            const std::wstring& key = doc_.path;
+            config_.SetPosition(key, chapter_, TopBlockIndex(),
+                                static_cast<int>(std::lround(std::max(0.0f, scrollY_))));
+            config_.UpdateRecentPercent(key, CurrentPercent());
+            config_.Save();
+        }
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::CancelPdfLoading() {
+    if (pdfLoader_) {
+        pdfLoader_->Cancel();
+    }
+    if (pdfWorker_.joinable()) {
+        pdfWorker_.join();
+    }
+    pdfLoader_.reset();
+    {
+        std::lock_guard<std::mutex> lock(pdfBatchMutex_);
+        pdfPendingBatches_.clear();
+    }
+}
+
 void MainWindow::CloseDocument() {
+    CancelPdfLoading();
     SaveCurrentPosition();
     StopReadingSilently();
     hasDoc_ = false;
@@ -1811,6 +2016,11 @@ void MainWindow::StartReadingFromCurrentPosition() {
     }
     if (utterances_.empty()) {
         SetStatus(L"本书没有可朗读的文字", 2500);
+        return;
+    }
+    if (doc_.loading && chapter_ >= 0 && chapter_ < static_cast<int>(doc_.chapters.size()) &&
+        doc_.chapters[static_cast<size_t>(chapter_)].placeholder) {
+        SetStatus(L"本页正在后台加载，请稍候再朗读", 2500);
         return;
     }
     if (!EnsureTts()) {

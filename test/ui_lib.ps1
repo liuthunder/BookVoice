@@ -45,6 +45,7 @@ $script:Queries = @{
     ImageLoaded    = $script:WM_APP + 115
     ImageCache     = $script:WM_APP + 116
     MediaKeyOk     = $script:WM_APP + 117
+    Loading        = $script:WM_APP + 118
 }
 
 function Get-BvWindow {
@@ -97,7 +98,7 @@ function Get-BvQuery {
 function Get-BvState {
     param([IntPtr]$Hwnd)
     $o = [ordered]@{}
-    foreach ($k in @('Loaded','TtsState','Chapter','ChapterCount','Percent','Utterance','UtteranceCount','FontSize','Sidebar','Scroll','HotkeyOk','MarginX','ContentLeft')) {
+    foreach ($k in @('Loaded','TtsState','Chapter','ChapterCount','Percent','Utterance','UtteranceCount','FontSize','Sidebar','Scroll','HotkeyOk','MarginX','ContentLeft','Loading')) {
         $o[$k] = Get-BvQuery -Hwnd $Hwnd -Name $k
     }
     return $o

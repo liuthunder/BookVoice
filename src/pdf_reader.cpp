@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
@@ -645,217 +646,463 @@ std::wstring PdfErrorMessage(unsigned long code) {
 
 }  // namespace
 
+namespace {
+
+struct PdfPageData {
+    int pageIndex = 0;
+    Chapter chapter;
+};
+
+// 一页 PDF 的解析单元：持有打开的内存文档与图片配额，页面解析始终串行执行。
+class PdfParser {
+ public:
+    PdfParser() = default;
+    ~PdfParser() { Close(); }
+
+    bool Open(const std::wstring& path, std::wstring& title, std::wstring& author, int& pageCount,
+              std::wstring& error) {
+        error.clear();
+        path_ = path;
+        std::vector<uint8_t> bytes;
+        if (!ReadFileBytes(path, bytes, &error)) {
+            return false;
+        }
+        if (bytes.empty()) {
+            error = L"PDF 文件为空";
+            return false;
+        }
+        EnsurePdfium();
+        FPDF_DOCUMENT pdf = FPDF_LoadMemDocument64(bytes.data(), bytes.size(), nullptr);
+        if (pdf == nullptr) {
+            error = PdfErrorMessage(FPDF_GetLastError());
+            return false;
+        }
+        const int count = FPDF_GetPageCount(pdf);
+        if (count <= 0) {
+            FPDF_CloseDocument(pdf);
+            error = L"PDF 中没有页面";
+            return false;
+        }
+        bytes_ = std::move(bytes);
+        pdf_ = pdf;
+        pageCount_ = count;
+        loaded_.assign(static_cast<size_t>(count), false);
+        title = ReadPdfMetaText(pdf_, "Title");
+        author = ReadPdfMetaText(pdf_, "Author");
+        pageCount = count;
+        return true;
+    }
+
+    void Close() {
+        if (pdf_ != nullptr) {
+            FPDF_CloseDocument(pdf_);
+            pdf_ = nullptr;
+        }
+        bytes_.clear();
+        loaded_.clear();
+        pageCount_ = 0;
+    }
+
+    bool IsClosed() const { return pdf_ == nullptr; }
+    int PageCount() const { return pageCount_; }
+    bool IsLoaded(int page) const {
+        return page >= 0 && page < pageCount_ && loaded_[static_cast<size_t>(page)];
+    }
+
+    void CollectToc(std::vector<TocEntry>& toc) {
+        toc.clear();
+        BookmarkCollector collector;
+        collector.doc = pdf_;
+        collector.pageCount = pageCount_;
+        collector.toc = &toc;
+        collector.Walk(FPDFBookmark_GetFirstChild(pdf_, nullptr), 0);
+        if (toc.empty()) {
+            for (int i = 0; i < pageCount_; ++i) {
+                TocEntry e;
+                e.title = L"第 " + std::to_wstring(i + 1) + L" 页";
+                e.chapter = i;
+                e.block = 0;
+                e.level = 0;
+                toc.push_back(std::move(e));
+            }
+        }
+    }
+
+    void ParsePages(const std::vector<int>& indices, std::vector<PdfPageData>& out,
+                    const std::atomic<bool>* cancel) {
+        out.clear();
+        if (pdf_ == nullptr) {
+            return;
+        }
+        std::vector<PdfLine> lines;
+        std::vector<RawPdfImage> rawImages;
+
+        struct PendingImage {
+            float top = 0.0f;
+            int width = 0;
+            int height = 0;
+            std::wstring key;
+            std::future<std::vector<uint8_t>> png;
+        };
+        struct PendingPage {
+            bool valid = false;
+            bool scannedPage = false;
+            int pageIndex = 0;
+            std::vector<PdfLine> lines;
+            std::vector<PendingImage> images;
+        };
+        PendingPage pending;
+        auto flushPending = [&]() {
+            if (!pending.valid) {
+                return;
+            }
+            std::vector<PdfImageItem> pageImages;
+            pageImages.reserve(pending.images.size());
+            for (auto& pi : pending.images) {
+                std::vector<uint8_t> png;
+                try {
+                    png = pi.png.get();
+                } catch (...) {
+                    continue;
+                }
+                if (png.empty() || pdfImageBytes_ + png.size() > kPdfMaxTotalImageBytes) {
+                    continue;
+                }
+                PdfImageItem item;
+                item.top = pi.top;
+                item.width = pi.width;
+                item.height = pi.height;
+                item.key = std::move(pi.key);
+                item.png = std::move(png);
+                pdfImageBytes_ += item.png.size();
+                ++pdfImageCount_;
+                pageImages.push_back(std::move(item));
+            }
+            Chapter ch;
+            ch.title = L"第 " + std::to_wstring(pending.pageIndex + 1) + L" 页";
+            if (pending.scannedPage && pageImages.empty()) {
+                AddTextBlock(ch, BlockStyle::Body, L"（本页没有可提取的文字，可能是扫描图片。）");
+            } else {
+                AddPageBlocks(pending.lines, ch, pageImages, path_, pending.pageIndex);
+            }
+            PdfPageData data;
+            data.pageIndex = pending.pageIndex;
+            data.chapter = std::move(ch);
+            out.push_back(std::move(data));
+            pending.valid = false;
+            pending.scannedPage = false;
+            pending.lines.clear();
+            pending.images.clear();
+        };
+
+        for (int i : indices) {
+            if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
+                break;
+            }
+            if (i < 0 || i >= pageCount_ || loaded_[static_cast<size_t>(i)]) {
+                continue;
+            }
+            loaded_[static_cast<size_t>(i)] = true;
+            FPDF_PAGE page = FPDF_LoadPage(pdf_, i);
+            if (page == nullptr) {
+                flushPending();
+                Chapter ch;
+                ch.title = L"第 " + std::to_wstring(i + 1) + L" 页";
+                AddTextBlock(ch, BlockStyle::Body, L"（本页无法加载。）");
+                PdfPageData data;
+                data.pageIndex = i;
+                data.chapter = std::move(ch);
+                out.push_back(std::move(data));
+                continue;
+            }
+            const float pageW = FPDF_GetPageWidthF(page);
+            const float pageH = FPDF_GetPageHeightF(page);
+            FPDF_TEXTPAGE textPage = FPDFText_LoadPage(page);
+            lines.clear();
+            if (textPage != nullptr) {
+                ExtractPageLines(textPage, lines);
+                FPDFText_ClosePage(textPage);
+            }
+            if (lines.empty()) {
+                // 没有可提取文字：渲染整页为图片（扫描页/纯图片页），PNG 编码交给后台线程池。
+                RawPdfImage pageRaw;
+                const bool rendered =
+                    submittedImageCount_ < kPdfMaxImageCount && submittedRawBytes_ < kPdfMaxRawImageBytes &&
+                    RenderPageToRaw(page, pageW, pageH, pageRaw) &&
+                    submittedRawBytes_ + pageRaw.bgra.size() <= kPdfMaxRawImageBytes;
+                if (rendered) {
+                    submittedRawBytes_ += pageRaw.bgra.size();
+                    ++submittedImageCount_;
+                }
+                FPDF_ClosePage(page);
+                flushPending();
+                if (rendered) {
+                    pending.valid = true;
+                    pending.scannedPage = true;
+                    pending.pageIndex = i;
+                    pending.lines.clear();
+                    pending.images.clear();
+                    PendingImage pi;
+                    pi.width = pageRaw.width;
+                    pi.height = pageRaw.height;
+                    pi.key = L"pdf:" + ToLower(path_) + L"|p" + std::to_wstring(i) + L"|page";
+                    pi.png = encoderPool_.Submit(std::move(pageRaw));
+                    pending.images.push_back(std::move(pi));
+                } else {
+                    Chapter ch;
+                    ch.title = L"第 " + std::to_wstring(i + 1) + L" 页";
+                    AddTextBlock(ch, BlockStyle::Body, L"（本页没有可提取的文字，可能是扫描图片。）");
+                    PdfPageData data;
+                    data.pageIndex = i;
+                    data.chapter = std::move(ch);
+                    out.push_back(std::move(data));
+                }
+                continue;
+            }
+
+            // 先提取当前页的图片原始像素，让上一页的 PNG 编码在后台并行完成。
+            ExtractRawPageImages(pdf_, page, pageW, pageH, true, rawImages, submittedImageCount_,
+                                 submittedRawBytes_);
+            FPDF_ClosePage(page);
+
+            flushPending();
+
+            pending.valid = true;
+            pending.scannedPage = false;
+            pending.pageIndex = i;
+            pending.lines.swap(lines);
+            pending.images.clear();
+            pending.images.reserve(rawImages.size());
+            for (auto& raw : rawImages) {
+                PendingImage pi;
+                pi.top = raw.top;
+                pi.width = raw.width;
+                pi.height = raw.height;
+                pi.png = encoderPool_.Submit(std::move(raw));
+                pending.images.push_back(std::move(pi));
+            }
+        }
+        flushPending();
+    }
+
+ private:
+    std::vector<uint8_t> bytes_;
+    FPDF_DOCUMENT pdf_ = nullptr;
+    std::wstring path_;
+    int pageCount_ = 0;
+    std::vector<bool> loaded_;
+    size_t pdfImageBytes_ = 0;
+    int pdfImageCount_ = 0;
+    int submittedImageCount_ = 0;
+    size_t submittedRawBytes_ = 0;
+    PngEncoderPool encoderPool_;
+};
+
+void AssignParsedPages(Document& doc, std::vector<PdfPageData>& pages) {
+    for (auto& p : pages) {
+        if (p.pageIndex < 0 || p.pageIndex >= static_cast<int>(doc.chapters.size())) {
+            continue;
+        }
+        Chapter& dst = doc.chapters[static_cast<size_t>(p.pageIndex)];
+        std::wstring title = dst.title;
+        dst = std::move(p.chapter);
+        if (!title.empty()) {
+            dst.title = std::move(title);
+        }
+        dst.placeholder = false;
+    }
+}
+
+void PreparePagePlaceholders(Document& result, int pageCount, PdfParser& parser) {
+    result.chapters.clear();
+    result.chapters.resize(static_cast<size_t>(pageCount));
+    for (int i = 0; i < pageCount; ++i) {
+        Chapter& ch = result.chapters[static_cast<size_t>(i)];
+        ch.title = L"第 " + std::to_wstring(i + 1) + L" 页";
+        ch.placeholder = true;
+    }
+    parser.CollectToc(result.toc);
+    // 用每页第一个书签给章节命名（与逐页解析后的标题规则一致）。
+    std::vector<bool> renamed(static_cast<size_t>(pageCount), false);
+    for (const auto& e : result.toc) {
+        if (e.chapter >= 0 && e.chapter < pageCount && !renamed[static_cast<size_t>(e.chapter)]) {
+            result.chapters[static_cast<size_t>(e.chapter)].title = e.title;
+            renamed[static_cast<size_t>(e.chapter)] = true;
+        }
+    }
+}
+
+}  // namespace
+
 bool ParsePdfFile(const std::wstring& path, Document& doc, std::wstring& error) {
-    EnsurePdfium();
-    doc.chapters.clear();
-    doc.toc.clear();
+    PdfParser parser;
+    std::wstring pdfTitle;
+    std::wstring pdfAuthor;
+    int pageCount = 0;
+    if (!parser.Open(path, pdfTitle, pdfAuthor, pageCount, error)) {
+        return false;
+    }
+    Document result;
+    result.path = path;
+    result.format = L"PDF";
+    result.title = pdfTitle.empty() ? StemOf(path) : pdfTitle;
+    result.author = pdfAuthor;
+    PreparePagePlaceholders(result, pageCount, parser);
+    for (auto& ch : result.chapters) {
+        ch.placeholder = false;
+    }
+    std::vector<int> indices;
+    indices.reserve(static_cast<size_t>(pageCount));
+    for (int i = 0; i < pageCount; ++i) {
+        indices.push_back(i);
+    }
+    std::vector<PdfPageData> pages;
+    parser.ParsePages(indices, pages, nullptr);
+    AssignParsedPages(result, pages);
+    RecountDocumentChars(result);
+    doc = std::move(result);
+    return true;
+}
 
-    std::vector<uint8_t> bytes;
-    if (!ReadFileBytes(path, bytes, &error)) {
-        return false;
-    }
-    if (bytes.empty()) {
-        error = L"PDF 文件为空";
-        return false;
-    }
+struct PdfProgressiveLoader::Impl {
+    PdfParser parser;
+    int pageCount = 0;
+    int nextPage = 0;
+    std::atomic<bool> cancel{false};
+};
 
-    FPDF_DOCUMENT pdf = FPDF_LoadMemDocument64(bytes.data(), bytes.size(), nullptr);
-    if (pdf == nullptr) {
-        error = PdfErrorMessage(FPDF_GetLastError());
-        return false;
-    }
+PdfProgressiveLoader::PdfProgressiveLoader() : impl_(std::make_unique<Impl>()) {}
 
-    const int pageCount = FPDF_GetPageCount(pdf);
-    if (pageCount <= 0) {
-        FPDF_CloseDocument(pdf);
-        error = L"PDF 中没有页面";
+PdfProgressiveLoader::~PdfProgressiveLoader() = default;
+
+bool PdfProgressiveLoader::Begin(const std::wstring& path, int initialPages, int focusPage, Document& doc,
+                                 bool& hasMore, std::wstring& error) {
+    hasMore = false;
+    impl_->cancel.store(false);
+    std::wstring pdfTitle;
+    std::wstring pdfAuthor;
+    int pageCount = 0;
+    if (!impl_->parser.Open(path, pdfTitle, pdfAuthor, pageCount, error)) {
         return false;
     }
+    impl_->pageCount = pageCount;
 
     Document result;
     result.path = path;
     result.format = L"PDF";
-    result.title = ReadPdfMetaText(pdf, "Title");
-    if (result.title.empty()) {
-        result.title = StemOf(path);
+    result.title = pdfTitle.empty() ? StemOf(path) : pdfTitle;
+    result.author = pdfAuthor;
+    PreparePagePlaceholders(result, pageCount, impl_->parser);
+
+    const int k = std::max(1, initialPages);
+    std::vector<int> indices;
+    const int prefixEnd = std::min(k, pageCount);
+    for (int i = 0; i < prefixEnd; ++i) {
+        indices.push_back(i);
     }
-    result.author = ReadPdfMetaText(pdf, "Author");
-    result.chapters.reserve(static_cast<size_t>(pageCount));
-
-    std::vector<PdfLine> lines;
-    std::vector<RawPdfImage> rawImages;
-    size_t pdfImageBytes = 0;
-    int pdfImageCount = 0;
-    int submittedImageCount = 0;
-    size_t submittedRawBytes = 0;
-    PngEncoderPool encoderPool;
-
-    struct PendingImage {
-        float top = 0.0f;
-        int width = 0;
-        int height = 0;
-        std::wstring key;
-        std::future<std::vector<uint8_t>> png;
-    };
-    struct PendingPage {
-        bool valid = false;
-        bool scannedPage = false;
-        int pageIndex = 0;
-        std::vector<PdfLine> lines;
-        std::vector<PendingImage> images;
-    };
-    PendingPage pending;
-    auto flushPending = [&]() {
-        if (!pending.valid) {
-            return;
-        }
-        std::vector<PdfImageItem> pageImages;
-        pageImages.reserve(pending.images.size());
-        for (auto& pi : pending.images) {
-            std::vector<uint8_t> png;
-            try {
-                png = pi.png.get();
-            } catch (...) {
-                continue;
-            }
-            if (png.empty() || pdfImageBytes + png.size() > kPdfMaxTotalImageBytes) {
-                continue;
-            }
-            PdfImageItem item;
-            item.top = pi.top;
-            item.width = pi.width;
-            item.height = pi.height;
-            item.key = std::move(pi.key);
-            item.png = std::move(png);
-            pdfImageBytes += item.png.size();
-            ++pdfImageCount;
-            pageImages.push_back(std::move(item));
-        }
-        Chapter ch;
-        ch.title = L"第 " + std::to_wstring(pending.pageIndex + 1) + L" 页";
-        if (pending.scannedPage && pageImages.empty()) {
-            AddTextBlock(ch, BlockStyle::Body, L"（本页没有可提取的文字，可能是扫描图片。）");
-        } else {
-            AddPageBlocks(pending.lines, ch, pageImages, path, pending.pageIndex);
-        }
-        result.chapters.push_back(std::move(ch));
-        pending.valid = false;
-        pending.scannedPage = false;
-        pending.lines.clear();
-        pending.images.clear();
-    };
-
-    for (int i = 0; i < pageCount; ++i) {
-        FPDF_PAGE page = FPDF_LoadPage(pdf, i);
-        if (page == nullptr) {
-            flushPending();
-            Chapter ch;
-            ch.title = L"第 " + std::to_wstring(i + 1) + L" 页";
-            AddTextBlock(ch, BlockStyle::Body, L"（本页无法加载。）");
-            result.chapters.push_back(std::move(ch));
-            continue;
-        }
-        const float pageW = FPDF_GetPageWidthF(page);
-        const float pageH = FPDF_GetPageHeightF(page);
-        FPDF_TEXTPAGE textPage = FPDFText_LoadPage(page);
-        lines.clear();
-        if (textPage != nullptr) {
-            ExtractPageLines(textPage, lines);
-            FPDFText_ClosePage(textPage);
-        }
-        if (lines.empty()) {
-            // 没有可提取文字：渲染整页为图片（扫描页/纯图片页），PNG 编码交给后台线程池。
-            RawPdfImage pageRaw;
-            const bool rendered =
-                submittedImageCount < kPdfMaxImageCount && submittedRawBytes < kPdfMaxRawImageBytes &&
-                RenderPageToRaw(page, pageW, pageH, pageRaw) &&
-                submittedRawBytes + pageRaw.bgra.size() <= kPdfMaxRawImageBytes;
-            if (rendered) {
-                submittedRawBytes += pageRaw.bgra.size();
-                ++submittedImageCount;
-            }
-            FPDF_ClosePage(page);
-            flushPending();
-            if (rendered) {
-                pending.valid = true;
-                pending.scannedPage = true;
-                pending.pageIndex = i;
-                pending.lines.clear();
-                pending.images.clear();
-                PendingImage pi;
-                pi.width = pageRaw.width;
-                pi.height = pageRaw.height;
-                pi.key = L"pdf:" + ToLower(path) + L"|p" + std::to_wstring(i) + L"|page";
-                pi.png = encoderPool.Submit(std::move(pageRaw));
-                pending.images.push_back(std::move(pi));
-            } else {
-                Chapter ch;
-                ch.title = L"第 " + std::to_wstring(i + 1) + L" 页";
-                AddTextBlock(ch, BlockStyle::Body, L"（本页没有可提取的文字，可能是扫描图片。）");
-                result.chapters.push_back(std::move(ch));
-            }
-            continue;
-        }
-
-        // 先提取当前页的图片原始像素，让上一页的 PNG 编码在后台并行完成。
-        ExtractRawPageImages(pdf, page, pageW, pageH, true, rawImages, submittedImageCount, submittedRawBytes);
-        FPDF_ClosePage(page);
-
-        flushPending();
-
-        pending.valid = true;
-        pending.scannedPage = false;
-        pending.pageIndex = i;
-        pending.lines.swap(lines);
-        pending.images.clear();
-        pending.images.reserve(rawImages.size());
-        for (auto& raw : rawImages) {
-            PendingImage pi;
-            pi.top = raw.top;
-            pi.width = raw.width;
-            pi.height = raw.height;
-            pi.png = encoderPool.Submit(std::move(raw));
-            pending.images.push_back(std::move(pi));
+    // 恢复阅读位置时，先把目标页附近也解析出来，让首屏直接显示上次阅读的页面；
+    // 中间缺失的页面由后台按顺序补齐。
+    if (focusPage >= prefixEnd && focusPage < pageCount) {
+        const int end = std::min(pageCount, focusPage + k);
+        for (int i = focusPage; i < end; ++i) {
+            indices.push_back(i);
         }
     }
-    flushPending();
+    std::vector<PdfPageData> pages;
+    impl_->parser.ParsePages(indices, pages, nullptr);
+    AssignParsedPages(result, pages);
+    result.loading = true;
 
-    // 书签目录。
-    BookmarkCollector collector;
-    collector.doc = pdf;
-    collector.pageCount = pageCount;
-    collector.toc = &result.toc;
-    collector.Walk(FPDFBookmark_GetFirstChild(pdf, nullptr), 0);
-    FPDF_CloseDocument(pdf);
-
-    // 用书签标题给页面命名（每页取第一个书签）。
-    std::vector<std::wstring> pageTitles(static_cast<size_t>(pageCount));
-    for (const auto& e : result.toc) {
-        if (e.chapter >= 0 && e.chapter < pageCount && pageTitles[static_cast<size_t>(e.chapter)].empty()) {
-            pageTitles[static_cast<size_t>(e.chapter)] = e.title;
+    impl_->nextPage = 0;
+    while (impl_->nextPage < pageCount && impl_->parser.IsLoaded(impl_->nextPage)) {
+        ++impl_->nextPage;
+    }
+    for (int i = impl_->nextPage; i < pageCount; ++i) {
+        if (!impl_->parser.IsLoaded(i)) {
+            hasMore = true;
+            break;
         }
     }
-    for (int i = 0; i < pageCount; ++i) {
-        if (!pageTitles[static_cast<size_t>(i)].empty()) {
-            result.chapters[static_cast<size_t>(i)].title = pageTitles[static_cast<size_t>(i)];
-        }
+    RecountDocumentChars(result);
+    if (!hasMore) {
+        result.loading = false;
+        impl_->parser.Close();
     }
-
-    // 没有任何书签时，用每页作为目录项（条目过多时给侧栏滚动使用）。
-    if (result.toc.empty()) {
-        for (int i = 0; i < pageCount; ++i) {
-            TocEntry e;
-            e.title = L"第 " + std::to_wstring(i + 1) + L" 页";
-            e.chapter = i;
-            e.block = 0;
-            e.level = 0;
-            result.toc.push_back(std::move(e));
-        }
-    }
-
-    FinalizeDocument(result, false);
     doc = std::move(result);
     return true;
+}
+
+bool PdfProgressiveLoader::NextBatch(int maxPages, PdfPageBatch& batch) {
+    batch = PdfPageBatch{};
+    if (impl_->cancel.load(std::memory_order_relaxed) || impl_->parser.IsClosed()) {
+        impl_->parser.Close();
+        return false;
+    }
+    maxPages = std::max(1, maxPages);
+    std::vector<int> indices;
+    const int pageCount = impl_->pageCount;
+    while (impl_->nextPage < pageCount && static_cast<int>(indices.size()) < maxPages) {
+        const int page = impl_->nextPage++;
+        if (!impl_->parser.IsLoaded(page)) {
+            indices.push_back(page);
+        }
+    }
+    if (!indices.empty()) {
+        std::vector<PdfPageData> pages;
+        impl_->parser.ParsePages(indices, pages, &impl_->cancel);
+        if (impl_->cancel.load(std::memory_order_relaxed)) {
+            impl_->parser.Close();
+            return false;
+        }
+        batch.pageIndices.reserve(pages.size());
+        batch.chapters.reserve(pages.size());
+        for (auto& p : pages) {
+            batch.pageIndices.push_back(p.pageIndex);
+            batch.chapters.push_back(std::move(p.chapter));
+        }
+    }
+    while (impl_->nextPage < pageCount && impl_->parser.IsLoaded(impl_->nextPage)) {
+        ++impl_->nextPage;
+    }
+    bool remaining = false;
+    for (int i = impl_->nextPage; i < pageCount; ++i) {
+        if (!impl_->parser.IsLoaded(i)) {
+            remaining = true;
+            break;
+        }
+    }
+    batch.done = !remaining;
+    if (batch.done) {
+        impl_->parser.Close();
+    }
+    return true;
+}
+
+void PdfProgressiveLoader::Cancel() {
+    impl_->cancel.store(true);
+}
+
+bool ApplyPdfPageBatch(Document& doc, const PdfPageBatch& batch) {
+    bool changed = false;
+    const size_t n = std::min(batch.pageIndices.size(), batch.chapters.size());
+    for (size_t k = 0; k < n; ++k) {
+        const int page = batch.pageIndices[k];
+        if (page < 0 || page >= static_cast<int>(doc.chapters.size())) {
+            continue;
+        }
+        Chapter& dst = doc.chapters[static_cast<size_t>(page)];
+        if (!dst.placeholder) {
+            continue;
+        }
+        std::wstring title = dst.title;
+        dst = batch.chapters[k];
+        if (!title.empty()) {
+            dst.title = std::move(title);
+        }
+        dst.placeholder = false;
+        changed = true;
+    }
+    return changed;
 }
 
 }  // namespace bv

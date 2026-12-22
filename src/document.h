@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,7 @@ struct Chapter {
     std::wstring title;
     std::vector<Block> blocks;
     int docStart = 0;
+    bool placeholder = false;  // PDF 分批加载时尚未解析的页占位（解析完成后置 false）
 };
 
 struct TocEntry {
@@ -67,6 +69,7 @@ struct Document {
     std::vector<Chapter> chapters;
     std::vector<TocEntry> toc;
     int totalChars = 0;
+    bool loading = false;  // 后台仍在继续解析剩余页面
 
     bool IsOpen() const { return !chapters.empty(); }
 };
@@ -80,6 +83,8 @@ Block& AddImageBlock(Chapter& chapter, std::wstring src, std::wstring alt = L"")
 bool SetImageBlockBytes(Block& block, std::vector<uint8_t> bytes);
 void FinalizeDocument(Document& doc, bool rebuildToc = false);
 void SplitOversizedChapters(Document& doc, int softLimit = 8000, int hardLimit = 16000);
+// 重新计算各块/章节的 docStart 与 totalChars（跳过占位章节，不删除任何章节）。
+void RecountDocumentChars(Document& doc);
 
 // 按扩展名加载电子书。
 bool LoadDocumentFile(const std::wstring& path, Document& doc, std::wstring& error);
@@ -91,6 +96,43 @@ bool ParseMarkdownText(const std::wstring& text, Document& doc, std::wstring& er
 bool ParseMarkdownFile(const std::wstring& path, Document& doc, std::wstring& error);
 bool ParseEpubFile(const std::wstring& path, Document& doc, std::wstring& error);
 bool ParsePdfFile(const std::wstring& path, Document& doc, std::wstring& error);
+
+// PDF 分批解析的一批结果：pageIndices[i] 页解析为 chapters[i]。
+struct PdfPageBatch {
+    std::vector<int> pageIndices;
+    std::vector<Chapter> chapters;
+    bool done = false;
+    std::wstring error;
+};
+
+// 把一批 PDF 页面解析结果填入 doc 对应的占位章节（保留原有页标题）；返回是否有页面被填充。
+bool ApplyPdfPageBatch(Document& doc, const PdfPageBatch& batch);
+
+// PDF 渐进加载器：Begin 同步解析前几页（以及可选 focusPage 附近几页）后立即返回，
+// 剩余页面由后台线程反复调用 NextBatch 逐批解析；解析页面的 PDFium 调用始终串行。
+class PdfProgressiveLoader {
+ public:
+    PdfProgressiveLoader();
+    ~PdfProgressiveLoader();
+    PdfProgressiveLoader(const PdfProgressiveLoader&) = delete;
+    PdfProgressiveLoader& operator=(const PdfProgressiveLoader&) = delete;
+
+    // 打开 PDF，生成带全部页面占位章节与完整目录的 doc；同步解析前 initialPages 页，
+    // 若 focusPage 超出该前缀范围则额外解析 focusPage 附近 initialPages 页。
+    bool Begin(const std::wstring& path, int initialPages, int focusPage, Document& doc, bool& hasMore,
+               std::wstring& error);
+
+    // 后台线程调用：顺序解析接下来的最多 maxPages 个尚未加载的页面。
+    // 返回 false 表示已取消；否则 batch.done 表示全部页面已加载并已关闭 PDF。
+    bool NextBatch(int maxPages, PdfPageBatch& batch);
+
+    // 任意线程调用：请求取消后台解析。
+    void Cancel();
+
+ private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 // 朗读分句。
 struct Utterance {
