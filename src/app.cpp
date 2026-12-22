@@ -67,6 +67,7 @@ enum CommandId : int {
     kCmdVoiceMenu = 1014,   // 工具栏“语音”下拉菜单
     kCmdFontMenu = 1015,    // 工具栏“字体”下拉菜单
     kCmdRegisterDefault = 1016,  // 设为默认打开程序（工具栏按钮已去掉，仅保留命令分支）
+    kCmdRecentMenu = 1017,       // 工具栏“最近”下拉菜单
     kCmdReadFromHere = 1101,
     kCmdPauseResume = 1102,
     kCmdStopTts2 = 1103,
@@ -76,6 +77,7 @@ enum CommandId : int {
     kCmdRateBase = 2100,   // +下标（0..4）
     kCmdFontBase = 2200,   // +下标（字体族）
     kCmdMarginBase = 2300, // +下标（左右留白预设）
+    kCmdRecentBase = 2400, // +下标（最近文件列表，最多 8 条）
 };
 
 // 正文左右留白预设（DIP），工具“边距”菜单按此顺序列出。
@@ -121,6 +123,21 @@ D2D1_COLOR_F ColorOf(UINT32 rgb, float alpha = 1.0f) {
 
 bool PointInRectF(const D2D1_RECT_F& r, D2D1_POINT_2F p) {
     return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+}
+
+std::wstring EscapeMenuLabel(std::wstring s) {
+    std::wstring out;
+    out.reserve(s.size() + 8);
+    for (wchar_t c : s) {
+        if (c == L'&') {
+            out += L"&&";
+        } else if (c == L'\r' || c == L'\n' || c == L'\t') {
+            out += L' ';
+        } else {
+            out += c;
+        }
+    }
+    return out;
 }
 
 }  // namespace
@@ -925,11 +942,12 @@ void MainWindow::BuildButtons() {
         addRight(kCmdFontDec, L"A−", 36.0f, false);
     }
 
-    // 左侧：目录、打开；窗口足够宽时再追加“上一章 / 下一章”（窄窗口自动收起，避免与右侧按钮重叠）
+    // 左侧：目录、打开、最近；窗口足够宽时再追加“上一章 / 下一章”（窄窗口自动收起，避免与右侧按钮重叠）
     if (hasDoc_) {
         addLeft(kCmdToggleSidebar, L"目录", 48.0f, false);
     }
     addLeft(kCmdOpen, L"打开", 48.0f, false);
+    addLeft(kCmdRecentMenu, L"最近 ▾", 64.0f, false);
     if (hasDoc_ && rightStart - lx >= 56.0f * 2 + gap + 8.0f) {
         addLeft(kCmdPrevChapter, L"上一章", 56.0f, false);
         addLeft(kCmdNextChapter, L"下一章", 56.0f, false);
@@ -2161,6 +2179,24 @@ void MainWindow::ShowButtonMenu(int buttonId) {
                 std::wstring(kMarginPresets[i].label) + L"（" + std::to_wstring(kMarginPresets[i].dip) + L"）";
             AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdMarginBase + i), label.c_str());
         }
+    } else if (buttonId == kCmdRecentMenu) {
+        const int shown = std::min(static_cast<int>(config_.recent.size()), 8);
+        if (shown <= 0) {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"暂无最近文件");
+        }
+        for (int i = 0; i < shown; ++i) {
+            const RecentEntry& entry = config_.recent[static_cast<size_t>(i)];
+            const std::wstring fileName = FileNameOf(entry.path);
+            std::wstring label = entry.title.empty() ? fileName : entry.title;
+            if (!fileName.empty() && ToLower(fileName) != ToLower(label)) {
+                label += L"  —  " + fileName;
+            }
+            if (entry.percent > 0) {
+                label += L"（" + std::to_wstring(entry.percent) + L"%）";
+            }
+            label = EscapeMenuLabel(std::move(label));
+            AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(kCmdRecentBase + i), label.c_str());
+        }
     } else {
         DestroyMenu(menu);
         return;  // 其他命令不弹菜单（帮助/全屏等直接上工具栏，默认程序与退出不再放按钮）
@@ -2286,6 +2322,7 @@ void MainWindow::ExecuteCommand(int id) {
         case kCmdRateMenu:
         case kCmdVoiceMenu:
         case kCmdFontMenu:
+        case kCmdRecentMenu:
             ShowButtonMenu(id);
             return;
         case kCmdPrevChapter:
@@ -2404,6 +2441,13 @@ void MainWindow::ExecuteCommand(int id) {
     }
     if (id >= kCmdMarginBase && id < kCmdMarginBase + static_cast<int>(sizeof(kMarginPresets) / sizeof(kMarginPresets[0]))) {
         SetMarginX(kMarginPresets[id - kCmdMarginBase].dip);
+        return;
+    }
+    if (id >= kCmdRecentBase && id < kCmdRecentBase + 64) {
+        const int idx = id - kCmdRecentBase;
+        if (idx >= 0 && idx < static_cast<int>(config_.recent.size())) {
+            OpenFile(config_.recent[static_cast<size_t>(idx)].path);
+        }
         return;
     }
 }

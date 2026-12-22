@@ -566,6 +566,52 @@ foreach ($c in $imgCases) {
 }
 
 # ---------------------------------------------------------------------------
+Write-Host "[11] 工具栏最近菜单命令"
+$cfgRecent = Join-Path $cfgRoot 'RecentMenu'
+New-Item -ItemType Directory -Path $cfgRecent -Force | Out-Null
+$recentMd = Join-Path $samples 'sample.md'
+$recentEpub = Join-Path $samples 'sample.epub'
+$recentSeed = @"
+[general]
+fontSize=20
+fontFamily=Microsoft YaHei
+rate=0
+sidebar=1
+marginX=72
+winX=60
+winY=40
+winW=1180
+winH=820
+
+[recent]
+count=2
+0.path=$recentMd
+0.title=sample
+0.percent=10
+1.path=$recentEpub
+1.title=sample
+1.percent=20
+
+[positions]
+count=0
+"@
+[IO.File]::WriteAllText((Join-Path $cfgRecent 'config.ini'), $recentSeed, (New-Object System.Text.UTF8Encoding $false))
+$inst = Open-File -CfgDir $cfgRecent -File $recentMd
+$h = $inst.Hwnd
+try {
+    $st = Get-BvState $h
+    Check ($st.Loaded -eq 1 -and $st.ChapterCount -eq 1) '最近菜单用例：初始打开 sample.md' "Loaded=$($st.Loaded) Ch=$($st.ChapterCount)"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2401)  # 最近菜单第 2 项 sample.epub
+    $st = Wait-State $h { param($s) $s.ChapterCount -eq 3 }
+    Check ($st.Loaded -eq 1 -and $st.ChapterCount -eq 3) '最近菜单命令 2401 打开 sample.epub' "Loaded=$($st.Loaded) Ch=$($st.ChapterCount)"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2401)  # 打开后列表置顶更新，第 2 项变为 sample.md
+    $st = Wait-State $h { param($s) $s.ChapterCount -eq 1 }
+    Check ($st.Loaded -eq 1 -and $st.ChapterCount -eq 1) '最近菜单打开后列表更新，2401 可切回 sample.md' "Loaded=$($st.Loaded) Ch=$($st.ChapterCount)"
+} finally {
+    Close-Bv $inst
+}
+
+# ---------------------------------------------------------------------------
 Write-Host ''
 Write-Host ("界面自动化回归结果：通过 {0} 项，失败 {1} 项" -f $script:passed, $script:failed) -ForegroundColor $(if ($script:failed -eq 0) { 'Green' } else { 'Red' })
 if ($script:failed -gt 0) { exit 1 }
