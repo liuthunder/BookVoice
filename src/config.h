@@ -8,6 +8,8 @@
 
 namespace bv {
 
+inline constexpr int kMaxRecent = 40;  // 最近阅读列表最多保留的条数
+
 struct RecentEntry {
     std::wstring path;
     std::wstring title;

@@ -11,7 +11,6 @@ namespace bv {
 
 namespace {
 
-constexpr int kMaxRecent = 8;
 constexpr int kMaxPositions = 200;
 
 std::wstring NormalizePathKey(const std::wstring& path) {

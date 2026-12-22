@@ -22,6 +22,7 @@ add_library(BookVoiceCore STATIC
     src/html_parser.cpp
     src/epub_reader.cpp
     src/pdf_reader.cpp
+    src/config.cpp
     src/file_assoc.cpp
 )
 
@@ -70,7 +71,6 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/app.cpp")
         src/app.cpp
         src/layout.cpp
         src/tts.cpp
-        src/config.cpp
         resources/BookVoice.rc
     )
     target_link_libraries(BookVoice PRIVATE

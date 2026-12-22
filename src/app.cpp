@@ -81,7 +81,7 @@ enum CommandId : int {
     kCmdRateBase = 2100,   // +下标（0..4）
     kCmdFontBase = 2200,   // +下标（字体族）
     kCmdMarginBase = 2300, // +下标（左右留白预设）
-    kCmdRecentBase = 2400, // +下标（最近文件列表，最多 8 条）
+    kCmdRecentBase = 2400, // +下标（最近文件列表，最多 kMaxRecent 条）
 };
 
 // 正文左右留白预设（DIP），工具“边距”菜单按此顺序列出。
@@ -2390,7 +2390,7 @@ void MainWindow::ShowButtonMenu(int buttonId) {
             AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdMarginBase + i), label.c_str());
         }
     } else if (buttonId == kCmdRecentMenu) {
-        const int shown = std::min(static_cast<int>(config_.recent.size()), 8);
+        const int shown = std::min(static_cast<int>(config_.recent.size()), kMaxRecent);
         if (shown <= 0) {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"暂无最近文件");
         }

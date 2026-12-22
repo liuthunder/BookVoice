@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "config.h"
 #include "document.h"
 #include "file_assoc.h"
 #include "image_util.h"
@@ -582,6 +583,22 @@ void TestFileAssoc() {
           "file assoc: custom software root");
 }
 
+void TestConfigRecent() {
+    Config cfg;
+    for (int i = 0; i < 45; ++i) {
+        cfg.AddRecent(L"C:\\book\\" + std::to_wstring(i) + L".txt", L"Book " + std::to_wstring(i), i);
+    }
+    Check(static_cast<int>(cfg.recent.size()) == kMaxRecent,
+          "config: recent keeps at most 40 entries");
+    Check(static_cast<int>(cfg.recent.size()) == 40 && cfg.recent.front().path == L"C:\\book\\44.txt" &&
+              cfg.recent.back().path == L"C:\\book\\5.txt",
+          "config: recent keeps newest 40 in order");
+    cfg.AddRecent(L"C:\\book\\10.txt", L"Book 10", 55);
+    Check(static_cast<int>(cfg.recent.size()) == 40 && cfg.recent.front().path == L"C:\\book\\10.txt" &&
+              cfg.recent.front().percent == 55,
+          "config: reopening recent moves to front and dedups");
+}
+
 void TestPdfProgressive(const std::wstring& samplesDir) {
     const std::wstring p = samplesDir + L"\\sample.pdf";
     if (FileExists(p)) {
@@ -706,6 +723,7 @@ int wmain(int argc, wchar_t** argv) {
     TestHtml();
     TestUtterances();
     TestFiles(samplesDir);
+    TestConfigRecent();
     TestPdfProgressive(samplesDir);
     TestImages(samplesDir);
     TestFileAssoc();
