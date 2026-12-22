@@ -281,7 +281,6 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                                             static_cast<UINT32>(std::max(1, clientPxH_))));
                 }
                 UpdateLayout();
-                layoutChapter_ = -1;
                 EnsureLayout();
                 ClampScroll();
                 InvalidateRect(hwnd_, nullptr, FALSE);
@@ -486,8 +485,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return (hotkeyToggleOk_ ? 1 : 0) | (hotkeyStopOk_ ? 2 : 0);
             case WM_BV_QUERY_MARGIN_X:
                 return config_.marginX;
-            case WM_BV_QUERY_CONTENT_LEFT:
-                return (layout_ && layout_->IsValid()) ? static_cast<LRESULT>(std::lround(layout_->ContentLeft())) : -1;
+            case WM_BV_QUERY_CONTENT_LEFT: {
+                const ChapterLayout* lay = LayoutAt(chapter_);
+                return (lay && lay->IsValid()) ? static_cast<LRESULT>(std::lround(lay->ContentLeft())) : -1;
+            }
             case WM_BV_QUERY_IMAGE_COUNT: {
                 if (!hasDoc_ || chapter_ < 0 || chapter_ >= static_cast<int>(doc_.chapters.size())) {
                     return 0;
@@ -804,7 +805,6 @@ void MainWindow::UpdateDpi(UINT dpi, const RECT* suggested) {
     clientW_ = clientPxW_ / scale_;
     clientH_ = clientPxH_ / scale_;
     UpdateLayout();
-    layoutChapter_ = -1;
     EnsureLayout();
     ClampScroll();
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -960,6 +960,59 @@ void MainWindow::ScrollTocToActive() {
     sidebarScroll_ = std::clamp(sidebarScroll_, 0.0f, std::max(0.0f, tocContentHeight_ - viewH));
 }
 
+void MainWindow::ClearLayouts() {
+    chapterLayouts_.clear();
+    docTotalHeight_ = 0.0f;
+    builtLayoutValid_ = false;
+    builtViewWidth_ = -1.0f;
+}
+
+const ChapterLayout* MainWindow::LayoutAt(int chapter) const {
+    if (chapter < 0 || chapter >= static_cast<int>(chapterLayouts_.size())) {
+        return nullptr;
+    }
+    return chapterLayouts_[static_cast<size_t>(chapter)].layout.get();
+}
+
+float MainWindow::ChapterTop(int chapter) const {
+    if (chapter < 0) {
+        return 0.0f;
+    }
+    if (chapter >= static_cast<int>(chapterLayouts_.size())) {
+        return docTotalHeight_;
+    }
+    return chapterLayouts_[static_cast<size_t>(chapter)].top;
+}
+
+int MainWindow::ChapterAtGlobalY(float globalY) const {
+    if (chapterLayouts_.empty()) {
+        return 0;
+    }
+    if (globalY <= 0.0f) {
+        return 0;
+    }
+    int lo = 0;
+    int hi = static_cast<int>(chapterLayouts_.size()) - 1;
+    int ans = 0;
+    while (lo <= hi) {
+        const int mid = (lo + hi) / 2;
+        if (chapterLayouts_[static_cast<size_t>(mid)].top <= globalY + 0.01f) {
+            ans = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return ans;
+}
+
+void MainWindow::SyncChapterFromScroll() {
+    if (!hasDoc_ || doc_.chapters.empty() || chapterLayouts_.empty()) {
+        return;
+    }
+    chapter_ = std::clamp(ChapterAtGlobalY(scrollY_), 0, static_cast<int>(doc_.chapters.size()) - 1);
+}
+
 void MainWindow::EnsureLayout() {
     if (!hasDoc_ || doc_.chapters.empty()) {
         return;
@@ -970,18 +1023,38 @@ void MainWindow::EnsureLayout() {
     if (chapter_ >= static_cast<int>(doc_.chapters.size())) {
         chapter_ = static_cast<int>(doc_.chapters.size()) - 1;
     }
-    if (!layout_) {
-        layout_ = std::make_unique<ChapterLayout>();
-    }
     ReaderTheme theme;
     theme.bodySize = static_cast<float>(config_.fontSize);
     theme.fontFamily = config_.fontFamily;
     theme.codeFamily = L"Consolas";
     theme.marginX = static_cast<float>(config_.marginX);
     theme.maxImageHeight = std::clamp(contentAreaH_ * 0.78f, 200.0f, 720.0f);
-    if (layoutChapter_ != chapter_ || !layout_->MatchesTheme(theme, contentAreaW_)) {
-        layout_->Build(doc_.chapters[static_cast<size_t>(chapter_)], dwrite_.Get(), theme, contentAreaW_);
-        layoutChapter_ = chapter_;
+
+    const bool sameTheme = builtLayoutValid_ && builtViewWidth_ == contentAreaW_ && builtBodySize_ == theme.bodySize &&
+                           builtMarginX_ == theme.marginX && builtMaxImageH_ == theme.maxImageHeight &&
+                           builtFontFamily_ == theme.fontFamily && builtCodeFamily_ == theme.codeFamily &&
+                           chapterLayouts_.size() == doc_.chapters.size();
+    if (!sameTheme) {
+        // 全文连续滚动：一次性排好所有章节，并记录每章在全文纵向坐标中的起点。
+        chapterLayouts_.clear();
+        chapterLayouts_.resize(doc_.chapters.size());
+        float y = 0.0f;
+        for (int i = 0; i < static_cast<int>(doc_.chapters.size()); ++i) {
+            auto lay = std::make_unique<ChapterLayout>();
+            lay->Build(doc_.chapters[static_cast<size_t>(i)], dwrite_.Get(), theme, contentAreaW_);
+            const float h = lay->IsValid() ? lay->TotalHeight() : 0.0f;
+            chapterLayouts_[static_cast<size_t>(i)].layout = std::move(lay);
+            chapterLayouts_[static_cast<size_t>(i)].top = y;
+            y += h;
+        }
+        docTotalHeight_ = y;
+        builtViewWidth_ = contentAreaW_;
+        builtBodySize_ = theme.bodySize;
+        builtMarginX_ = theme.marginX;
+        builtMaxImageH_ = theme.maxImageHeight;
+        builtFontFamily_ = theme.fontFamily;
+        builtCodeFamily_ = theme.codeFamily;
+        builtLayoutValid_ = true;
     }
 }
 
@@ -991,39 +1064,49 @@ void MainWindow::RelayoutPreservingPosition() {
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
+    const int oldChapter = chapter_;
     const int topBlock = TopBlockIndex();
-    if (layout_) {
-        layout_->Clear();
-    }
-    layoutChapter_ = -1;
+    ClearLayouts();
     UpdateLayout();
     EnsureLayout();
-    if (topBlock > 0 && layout_ && layout_->IsValid() && topBlock < layout_->BlockCount()) {
-        scrollY_ = std::max(0.0f, layout_->BlockTop(topBlock) - 12.0f);
+    if (oldChapter >= 0 && oldChapter < static_cast<int>(doc_.chapters.size())) {
+        chapter_ = oldChapter;
+        const ChapterLayout* lay = LayoutAt(oldChapter);
+        float local = 0.0f;
+        if (topBlock > 0 && lay && lay->IsValid() && topBlock < lay->BlockCount()) {
+            local = std::max(0.0f, lay->BlockTop(topBlock) - 12.0f);
+        }
+        scrollY_ = ChapterTop(oldChapter) + local;
     }
     ClampScroll();
+    if (oldChapter >= 0 && oldChapter < static_cast<int>(doc_.chapters.size())) {
+        chapter_ = oldChapter;  // 内容短于视口时滚动无法表示章节，保留显式章节
+    }
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 float MainWindow::MaxScroll() const {
-    if (!layout_ || !layout_->IsValid()) {
+    if (!builtLayoutValid_ || chapterLayouts_.empty()) {
         return 0.0f;
     }
-    return std::max(0.0f, layout_->TotalHeight() - contentAreaH_);
+    return std::max(0.0f, docTotalHeight_ - contentAreaH_);
 }
 
 void MainWindow::ClampScroll() {
     scrollY_ = std::clamp(scrollY_, 0.0f, MaxScroll());
+    SyncChapterFromScroll();
     const float viewH = std::max(10.0f, contentBottom_ - topBarH_ - 44.0f);
     sidebarScroll_ = std::clamp(sidebarScroll_, 0.0f, std::max(0.0f, tocContentHeight_ - viewH));
 }
 
 int MainWindow::TopBlockIndex() const {
-    if (!hasDoc_ || !layout_ || !layout_->IsValid() || doc_.chapters.empty()) {
+    const ChapterLayout* lay = LayoutAt(chapter_);
+    if (!hasDoc_ || !lay || !lay->IsValid() || doc_.chapters.empty()) {
         return 0;
     }
-    int idx = layout_->FirstVisibleBlock(scrollY_);
-    const int count = layout_->BlockCount();
+    const float localY = scrollY_ - ChapterTop(chapter_);
+    int idx = lay->FirstVisibleBlock(localY);
+    const int count = lay->BlockCount();
     if (count <= 0) {
         return 0;
     }
@@ -1041,7 +1124,7 @@ int MainWindow::CurrentPercent() const {
     if (blockIdx >= 0 && blockIdx < static_cast<int>(chapter.blocks.size())) {
         charPos = chapter.blocks[static_cast<size_t>(blockIdx)].docStart;
     }
-    if (layout_ && layout_->IsValid() && MaxScroll() > 0.0f && scrollY_ >= MaxScroll() - 1.5f) {
+    if (builtLayoutValid_ && MaxScroll() > 0.0f && scrollY_ >= MaxScroll() - 1.5f) {
         charPos = doc_.totalChars;
     }
     const double ratio = static_cast<double>(charPos) / static_cast<double>(doc_.totalChars);
@@ -1067,10 +1150,10 @@ int MainWindow::ActiveTocIndex() const {
 
 D2D1_RECT_F MainWindow::ScrollbarThumbRect(bool& visible) const {
     visible = false;
-    if (!hasDoc_ || !layout_ || !layout_->IsValid()) {
+    if (!hasDoc_ || !builtLayoutValid_ || chapterLayouts_.empty()) {
         return D2D1::RectF(0, 0, 0, 0);
     }
-    const float total = layout_->TotalHeight();
+    const float total = docTotalHeight_;
     const float viewH = contentAreaH_;
     if (total <= viewH + 1.0f) {
         return D2D1::RectF(0, 0, 0, 0);
@@ -1204,87 +1287,113 @@ void MainWindow::PaintSidebar() {
 
 void MainWindow::PaintContent() {
     EnsureLayout();
-    if (!layout_ || !layout_->IsValid() || doc_.chapters.empty()) {
+    if (!builtLayoutValid_ || chapterLayouts_.empty() || doc_.chapters.empty()) {
         return;
     }
-    const Chapter& chapter = doc_.chapters[static_cast<size_t>(std::clamp(chapter_, 0, static_cast<int>(doc_.chapters.size()) - 1))];
-    const D2D1_RECT_F viewRect = D2D1::RectF(contentAreaX_, contentAreaY_, contentAreaX_ + contentAreaW_, contentBottom_);
+    const D2D1_RECT_F viewRect =
+        D2D1::RectF(contentAreaX_, contentAreaY_, contentAreaX_ + contentAreaW_, contentBottom_);
     rt_->PushAxisAlignedClip(viewRect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-    const float baseY = contentAreaY_ - scrollY_;
-    const float baseX = contentAreaX_ + layout_->ContentLeft();
-    const float contentW = layout_->ContentWidth();
+    const float viewGlobalTop = scrollY_;
+    const float viewGlobalBottom = scrollY_ + contentAreaH_;
+    const int startChapter = std::clamp(ChapterAtGlobalY(viewGlobalTop), 0, static_cast<int>(doc_.chapters.size()) - 1);
 
-    // 当前朗读句的高亮矩形（已平移到视图坐标）
+    // 当前朗读句所在的章节与本块（用于绘制高亮）
+    int hlChapter = -1;
     int hlBlock = -1;
-    std::vector<D2D1_RECT_F> hlRects;
     if (ttsState_ != TtsState::Idle && utterIdx_ >= 0 && utterIdx_ < static_cast<int>(utterances_.size())) {
         const Utterance& u = utterances_[static_cast<size_t>(utterIdx_)];
-        if (u.chapter == chapter_) {
-            layout_->RangeRects(u.block, u.start, u.len, hlRects);
-            for (auto& r : hlRects) {
-                r.left += contentAreaX_;
-                r.right += contentAreaX_;
-                r.top += baseY;
-                r.bottom += baseY;
-            }
-            hlBlock = u.block;
-        }
+        hlChapter = u.chapter;
+        hlBlock = u.block;
     }
 
-    const int blockCount = layout_->BlockCount();
-    for (int i = 0; i < blockCount && i < static_cast<int>(chapter.blocks.size()); ++i) {
-        const float top = baseY + layout_->BlockTop(i);
-        const float bottom = baseY + layout_->BlockBottom(i);
-        if (bottom < contentAreaY_ - 4.0f || top > contentBottom_ + 4.0f) {
+    for (int ch = startChapter; ch < static_cast<int>(doc_.chapters.size()); ++ch) {
+        const ChapterSlot& slot = chapterLayouts_[static_cast<size_t>(ch)];
+        const ChapterLayout* lay = slot.layout.get();
+        if (!lay || !lay->IsValid()) {
             continue;
         }
-        const Block& block = chapter.blocks[static_cast<size_t>(i)];
-        const BlockLayout* bl = layout_->GetBlock(i);
-        const BlockDecoration deco = bl != nullptr ? bl->decoration : BlockDecoration::None;
-
-        if (deco == BlockDecoration::CodeBox) {
-            FillRoundRect(D2D1::RectF(baseX, top, baseX + contentW, bottom), 8.0f, brushCodeBg_.Get());
-        } else if (deco == BlockDecoration::QuoteBar) {
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(baseX + 1.0f, top + 3.0f, baseX + 4.5f, bottom - 3.0f), 1.5f, 1.5f),
-                                      brushQuoteBar_.Get());
-        } else if (deco == BlockDecoration::RuleLine) {
-            const float x1 = baseX + contentW * 0.22f;
-            const float x2 = baseX + contentW * 0.78f;
-            rt_->FillRectangle(D2D1::RectF(x1, top, x2, top + 1.0f), brushBorder_.Get());
+        if (slot.top > viewGlobalBottom + 4.0f) {
+            break;
         }
-
-        if (i == hlBlock) {
-            for (const auto& r : hlRects) {
-                D2D1_RECT_F hr = D2D1::RectF(r.left - 2.0f, r.top + 2.0f, r.right + 2.0f, r.bottom - 1.0f);
-                FillRoundRect(hr, 4.0f, brushHighlight_.Get());
-            }
-        }
-
-        if (bl != nullptr && bl->isImage) {
-            std::wstring key = block.imageKey;
-            if (key.empty()) {
-                key = doc_.path + L"|c" + std::to_wstring(chapter_) + L"|b" + std::to_wstring(i);
-            }
-            PaintImageBlock(block, *bl, key, baseX, contentW, top);
+        if (slot.top + lay->TotalHeight() < viewGlobalTop - 4.0f) {
             continue;
         }
+        const Chapter& chapter = doc_.chapters[static_cast<size_t>(ch)];
+        const float baseY = contentAreaY_ - viewGlobalTop + slot.top;
+        const float baseX = contentAreaX_ + lay->ContentLeft();
+        const float contentW = lay->ContentWidth();
 
-        if (bl != nullptr && bl->textLayout) {
-            ID2D1Brush* textBrush = brushText_.Get();
-            if (block.style == BlockStyle::Quote) {
-                textBrush = brushQuoteText_.Get();
+        std::vector<D2D1_RECT_F> hlRects;
+        if (ch == hlChapter && hlBlock >= 0 && ttsState_ != TtsState::Idle && utterIdx_ >= 0 &&
+            utterIdx_ < static_cast<int>(utterances_.size())) {
+            const Utterance& u = utterances_[static_cast<size_t>(utterIdx_)];
+            if (u.chapter == ch && u.block == hlBlock) {
+                lay->RangeRects(u.block, u.start, u.len, hlRects);
+                for (auto& r : hlRects) {
+                    r.left += contentAreaX_;
+                    r.right += contentAreaX_;
+                    r.top += baseY;
+                    r.bottom += baseY;
+                }
             }
-            const D2D1_POINT_2F origin = D2D1::Point2F(baseX + bl->indentX, top + bl->textOffsetY);
-            rt_->DrawTextLayout(origin, bl->textLayout.Get(), textBrush,
-                                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
-    }
 
-    if (chapter.blocks.empty()) {
-        DrawTextInRect(L"（本章没有可显示的内容）",
-                       D2D1::RectF(contentAreaX_, contentAreaY_ + 40.0f, contentAreaX_ + contentAreaW_, contentAreaY_ + 80.0f),
-                       fmtWelcomeSub_.Get(), brushMuted_.Get());
+        const int blockCount = lay->BlockCount();
+        for (int i = 0; i < blockCount && i < static_cast<int>(chapter.blocks.size()); ++i) {
+            const float top = baseY + lay->BlockTop(i);
+            const float bottom = baseY + lay->BlockBottom(i);
+            if (bottom < contentAreaY_ - 4.0f || top > contentBottom_ + 4.0f) {
+                continue;
+            }
+            const Block& block = chapter.blocks[static_cast<size_t>(i)];
+            const BlockLayout* bl = lay->GetBlock(i);
+            const BlockDecoration deco = bl != nullptr ? bl->decoration : BlockDecoration::None;
+
+            if (deco == BlockDecoration::CodeBox) {
+                FillRoundRect(D2D1::RectF(baseX, top, baseX + contentW, bottom), 8.0f, brushCodeBg_.Get());
+            } else if (deco == BlockDecoration::QuoteBar) {
+                rt_->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(baseX + 1.0f, top + 3.0f, baseX + 4.5f, bottom - 3.0f), 1.5f, 1.5f),
+                    brushQuoteBar_.Get());
+            } else if (deco == BlockDecoration::RuleLine) {
+                const float x1 = baseX + contentW * 0.22f;
+                const float x2 = baseX + contentW * 0.78f;
+                rt_->FillRectangle(D2D1::RectF(x1, top, x2, top + 1.0f), brushBorder_.Get());
+            }
+
+            if (ch == hlChapter && i == hlBlock) {
+                for (const auto& r : hlRects) {
+                    D2D1_RECT_F hr = D2D1::RectF(r.left - 2.0f, r.top + 2.0f, r.right + 2.0f, r.bottom - 1.0f);
+                    FillRoundRect(hr, 4.0f, brushHighlight_.Get());
+                }
+            }
+
+            if (bl != nullptr && bl->isImage) {
+                std::wstring key = block.imageKey;
+                if (key.empty()) {
+                    key = doc_.path + L"|c" + std::to_wstring(ch) + L"|b" + std::to_wstring(i);
+                }
+                PaintImageBlock(block, *bl, key, baseX, contentW, top);
+                continue;
+            }
+
+            if (bl != nullptr && bl->textLayout) {
+                ID2D1Brush* textBrush = brushText_.Get();
+                if (block.style == BlockStyle::Quote) {
+                    textBrush = brushQuoteText_.Get();
+                }
+                const D2D1_POINT_2F origin = D2D1::Point2F(baseX + bl->indentX, top + bl->textOffsetY);
+                rt_->DrawTextLayout(origin, bl->textLayout.Get(), textBrush,
+                                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+        }
+
+        if (chapter.blocks.empty()) {
+            DrawTextInRect(L"（本章没有可显示的内容）",
+                           D2D1::RectF(contentAreaX_, baseY + 40.0f, contentAreaX_ + contentAreaW_, baseY + 80.0f),
+                           fmtWelcomeSub_.Get(), brushMuted_.Get());
+        }
     }
     rt_->PopAxisAlignedClip();
 }
@@ -1434,10 +1543,7 @@ void MainWindow::OpenFile(const std::wstring& path) {
     hasDoc_ = true;
     imageCache_.clear();
     utterances_ = BuildUtterances(doc_);
-    if (layout_) {
-        layout_->Clear();
-    }
-    layoutChapter_ = -1;
+    ClearLayouts();
     chapter_ = 0;
     scrollY_ = 0.0f;
     sidebarScroll_ = 0.0f;
@@ -1454,14 +1560,20 @@ void MainWindow::OpenFile(const std::wstring& path) {
     UpdateWindowTitle();
     UpdateLayout();
     EnsureLayout();
-    if (layout_ && layout_->IsValid()) {
-        if (restoreBlock > 0 && restoreBlock < layout_->BlockCount()) {
-            scrollY_ = std::max(0.0f, layout_->BlockTop(restoreBlock) - 12.0f);
-        } else {
-            scrollY_ = 0.0f;
+    const ChapterLayout* restoredLayout = LayoutAt(chapter_);
+    if (restoredLayout && restoredLayout->IsValid() && chapter_ >= 0 && chapter_ < static_cast<int>(doc_.chapters.size())) {
+        float local = 0.0f;
+        if (restoreBlock > 0 && restoreBlock < restoredLayout->BlockCount()) {
+            local = std::max(0.0f, restoredLayout->BlockTop(restoreBlock) - 12.0f);
         }
+        scrollY_ = ChapterTop(chapter_) + local;
+    } else {
+        scrollY_ = 0.0f;
     }
     ClampScroll();
+    if (restored && chapter_ >= 0 && chapter_ < static_cast<int>(doc_.chapters.size())) {
+        chapter_ = pos.chapter;  // 内容短于视口时仍保留配置中记录的章节
+    }
     ScrollTocToActive();
 
     const int pct = CurrentPercent();
@@ -1485,10 +1597,7 @@ void MainWindow::CloseDocument() {
     utterances_.clear();
     tocRows_.clear();
     tocContentHeight_ = 0.0f;
-    if (layout_) {
-        layout_->Clear();
-    }
-    layoutChapter_ = -1;
+    ClearLayouts();
     chapter_ = 0;
     scrollY_ = 0.0f;
     config_.Save();
@@ -1516,17 +1625,17 @@ void MainWindow::SwitchChapter(int chapter, int block, bool stopReading) {
     if (stopReading) {
         StopReadingSilently();
     }
-    chapter_ = std::clamp(chapter, 0, static_cast<int>(doc_.chapters.size()) - 1);
-    if (layout_) {
-        layout_->Clear();
-    }
-    layoutChapter_ = -1;
-    scrollY_ = 0.0f;
     EnsureLayout();
-    if (layout_ && layout_->IsValid() && block > 0 && block < layout_->BlockCount()) {
-        scrollY_ = std::max(0.0f, layout_->BlockTop(block) - 14.0f);
+    const int targetChapter = std::clamp(chapter, 0, static_cast<int>(doc_.chapters.size()) - 1);
+    const ChapterLayout* lay = LayoutAt(targetChapter);
+    float local = 0.0f;
+    if (lay && lay->IsValid() && block > 0 && block < lay->BlockCount()) {
+        local = std::max(0.0f, lay->BlockTop(block) - 14.0f);
     }
+    chapter_ = targetChapter;
+    scrollY_ = ChapterTop(targetChapter) + local;
     ClampScroll();
+    chapter_ = targetChapter;  // 章节切换/跳转时以目标章节为准（内容短于视口、滚动被夹到 0 时也正确）
     ScrollTocToActive();
     if (hasDoc_) {
         config_.SetPosition(doc_.path, chapter_, TopBlockIndex());
@@ -1698,7 +1807,8 @@ void MainWindow::StartUtterance(int index) {
     }
     const Utterance& u = utterances_[static_cast<size_t>(index)];
     if (u.chapter != chapter_) {
-        SwitchChapter(u.chapter, 0, false);
+        // 连续滚动模式下不切章重建布局，由 ScrollToHighlight 把视口滚到当前句所在位置。
+        // 若该章尚未进入视口，ClampScroll/SyncChapterFromScroll 会自动同步当前章节。
     }
     if (u.chapter < 0 || u.chapter >= static_cast<int>(doc_.chapters.size())) {
         FinishReading();
@@ -1725,6 +1835,9 @@ void MainWindow::StartUtterance(int index) {
     utterIdx_ = index;
     ttsState_ = TtsState::Playing;
     SetTimer(hwnd_, kTimerTtsPoll, 100, nullptr);
+    if (u.chapter >= 0 && u.chapter < static_cast<int>(doc_.chapters.size())) {
+        chapter_ = u.chapter;
+    }
     ScrollToHighlight();
     UpdateLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1808,15 +1921,16 @@ void MainWindow::FinishReading() {
 }
 
 void MainWindow::ScrollToHighlight() {
-    if (!layout_ || !layout_->IsValid() || utterIdx_ < 0 || utterIdx_ >= static_cast<int>(utterances_.size())) {
+    if (!builtLayoutValid_ || utterIdx_ < 0 || utterIdx_ >= static_cast<int>(utterances_.size())) {
         return;
     }
     const Utterance& u = utterances_[static_cast<size_t>(utterIdx_)];
-    if (u.chapter != chapter_) {
+    const ChapterLayout* lay = LayoutAt(u.chapter);
+    if (!lay || !lay->IsValid()) {
         return;
     }
     std::vector<D2D1_RECT_F> rects;
-    layout_->RangeRects(u.block, u.start, u.len, rects);
+    lay->RangeRects(u.block, u.start, u.len, rects);
     if (rects.empty()) {
         return;
     }
@@ -1826,11 +1940,14 @@ void MainWindow::ScrollToHighlight() {
         top = std::min(top, r.top);
         bottom = std::max(bottom, r.bottom);
     }
+    const float chapterTop = ChapterTop(u.chapter);
+    const float globalTop = chapterTop + top;
+    const float globalBottom = chapterTop + bottom;
     const float viewH = contentAreaH_;
     const float marginTop = 60.0f;
     const float marginBottom = 84.0f;
-    if (top - scrollY_ < marginTop || bottom - scrollY_ > viewH - marginBottom) {
-        scrollY_ = top - viewH * 0.30f;
+    if (globalTop - scrollY_ < marginTop || globalBottom - scrollY_ > viewH - marginBottom) {
+        scrollY_ = globalTop - viewH * 0.30f;
         ClampScroll();
     }
 }
@@ -2305,8 +2422,8 @@ void MainWindow::OnMouseMove(LPARAM lParam) {
         const float trackTop = contentAreaY_ + 8.0f;
         const float trackH = std::max(20.0f, contentAreaH_ - 16.0f);
         float thumbH = 0.0f;
-        if (layout_ && layout_->IsValid()) {
-            const float total = layout_->TotalHeight();
+        if (builtLayoutValid_ && !chapterLayouts_.empty()) {
+            const float total = docTotalHeight_;
             thumbH = std::max(40.0f, std::min(trackH, trackH * contentAreaH_ / std::max(1.0f, total)));
         }
         const float denom = std::max(1.0f, trackH - thumbH);
@@ -2390,33 +2507,45 @@ void MainWindow::OnLButtonUp(LPARAM lParam) {
 
 void MainWindow::OnLButtonDblClk(LPARAM lParam) {
     const D2D1_POINT_2F p = ToDip(lParam);
-    if (!hasDoc_ || !InContent(p) || !layout_ || !layout_->IsValid()) {
+    if (!hasDoc_ || !InContent(p) || !builtLayoutValid_ || chapterLayouts_.empty()) {
+        return;
+    }
+    const float globalY = scrollY_ + (p.y - contentAreaY_);
+    const int ch = std::clamp(ChapterAtGlobalY(globalY), 0, static_cast<int>(doc_.chapters.size()) - 1);
+    const ChapterLayout* lay = LayoutAt(ch);
+    if (!lay || !lay->IsValid()) {
         return;
     }
     int blockIdx = -1;
     int offset = 0;
     const float viewX = p.x - contentAreaX_;
     const float viewY = p.y - contentAreaY_;
-    if (layout_->HitTest(doc_.chapters[static_cast<size_t>(chapter_)], viewX, viewY, scrollY_, blockIdx, offset)) {
-        StartReadingFrom(chapter_, blockIdx, offset);
+    const float localScroll = scrollY_ - ChapterTop(ch);
+    if (lay->HitTest(doc_.chapters[static_cast<size_t>(ch)], viewX, viewY, localScroll, blockIdx, offset)) {
+        StartReadingFrom(ch, blockIdx, offset);
     }
 }
 
 void MainWindow::OnRButtonUp(LPARAM lParam) {
     const D2D1_POINT_2F p = ToDip(lParam);
-    if (!hasDoc_ || !InContent(p) || !layout_ || !layout_->IsValid()) {
+    if (!hasDoc_ || !InContent(p) || !builtLayoutValid_ || chapterLayouts_.empty()) {
         return;
     }
+    const float globalY = scrollY_ + (p.y - contentAreaY_);
+    const int ch = std::clamp(ChapterAtGlobalY(globalY), 0, static_cast<int>(doc_.chapters.size()) - 1);
+    const ChapterLayout* lay = LayoutAt(ch);
     int blockIdx = -1;
     int offset = 0;
     const float viewX = p.x - contentAreaX_;
     const float viewY = p.y - contentAreaY_;
-    if (layout_->HitTest(doc_.chapters[static_cast<size_t>(chapter_)], viewX, viewY, scrollY_, blockIdx, offset)) {
-        ctxChapter_ = chapter_;
+    const float localScroll = scrollY_ - ChapterTop(ch);
+    if (lay && lay->IsValid() &&
+        lay->HitTest(doc_.chapters[static_cast<size_t>(ch)], viewX, viewY, localScroll, blockIdx, offset)) {
+        ctxChapter_ = ch;
         ctxBlock_ = blockIdx;
         ctxOffset_ = offset;
     } else {
-        ctxChapter_ = chapter_;
+        ctxChapter_ = ch;
         ctxBlock_ = -1;
         ctxOffset_ = 0;
     }

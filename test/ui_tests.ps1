@@ -202,6 +202,36 @@ try {
     Close-Bv $inst
 }
 
+# 全文连续滚动：滚动到底部不截断，自动接下一章；End/Home 覆盖整本书
+Write-Host "[3b] 全文连续滚动"
+$longSrc = Get-Content -LiteralPath (Join-Path $samples 'sample.txt') -Raw -Encoding UTF8
+$longFile = Join-Path $cfgRoot 'continuous_long.txt'
+[IO.File]::WriteAllText($longFile, ($longSrc + "`r`n" + $longSrc + "`r`n" + $longSrc + "`r`n" + $longSrc + "`r`n" + $longSrc), (New-Object System.Text.UTF8Encoding $false))
+$cfgLong = Join-Path $cfgRoot 'C_long'
+$inst = Open-File -CfgDir $cfgLong -File $longFile
+$h = $inst.Hwnd
+try {
+    $st0 = Get-BvState $h
+    Check ($st0.Chapter -eq 0 -and $st0.Scroll -eq 0) '长文本打开在第 1 章顶部' "Ch=$($st0.Chapter) Scroll=$($st0.Scroll)"
+    for ($i = 0; $i -lt 5; $i++) {
+        Send-BvKey -Hwnd $h -Vk $VK_NEXT
+        Start-Sleep -Milliseconds 120
+    }
+    $st1 = Get-BvState $h
+    Check ($st1.Scroll -gt 0 -and $st1.Chapter -gt 0) '持续向下翻页会自动跨章（不必点下一章）' "Ch=$($st1.Chapter) Scroll=$($st1.Scroll)"
+    Check ($st1.ChapterCount -eq 20) '连续滚动测试文本章节数 = 20' "Ch=$($st1.ChapterCount)"
+    Send-BvKey -Hwnd $h -Vk $VK_END
+    Start-Sleep -Milliseconds 150
+    $st2 = Get-BvState $h
+    Check ($st2.Percent -eq 100) 'End 滚到整本书末尾（Percent=100）' "Ch=$($st2.Chapter) Pct=$($st2.Percent)"
+    Send-BvKey -Hwnd $h -Vk $VK_HOME
+    Start-Sleep -Milliseconds 150
+    $st3 = Get-BvState $h
+    Check ($st3.Scroll -eq 0 -and $st3.Chapter -eq 0) 'Home 回到整本书开头' "Ch=$($st3.Chapter) Scroll=$($st3.Scroll)"
+} finally {
+    Close-Bv $inst
+}
+
 # ---------------------------------------------------------------------------
 Write-Host "[4] 朗读状态机与全局热键"
 $cfgD = Join-Path $cfgRoot 'D'

@@ -71,6 +71,12 @@ class MainWindow {
     float height = 34.0f;
   };
 
+  // 连续滚动排版缓存：每章一份排版结果，top 为该章在全文纵向坐标系中的起点。
+  struct ChapterSlot {
+    std::unique_ptr<ChapterLayout> layout;
+    float top = 0.0f;
+  };
+
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
   LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -90,6 +96,11 @@ class MainWindow {
   void BuildTocRows();
   void ScrollTocToActive();
   void EnsureLayout();
+  void ClearLayouts();
+  const ChapterLayout* LayoutAt(int chapter) const;
+  float ChapterTop(int chapter) const;
+  int ChapterAtGlobalY(float globalY) const;
+  void SyncChapterFromScroll();
   void RelayoutPreservingPosition();
   void ClampScroll();
   float MaxScroll() const;
@@ -178,10 +189,17 @@ class MainWindow {
   Document doc_;
   bool hasDoc_ = false;
   int chapter_ = 0;
-  float scrollY_ = 0.0f;
+  float scrollY_ = 0.0f;  // 全文连续滚动的纵向偏移
   float sidebarScroll_ = 0.0f;
-  std::unique_ptr<ChapterLayout> layout_;
-  int layoutChapter_ = -1;
+  std::vector<ChapterSlot> chapterLayouts_;
+  float docTotalHeight_ = 0.0f;
+  float builtViewWidth_ = -1.0f;
+  float builtBodySize_ = 0.0f;
+  float builtMarginX_ = -1.0f;
+  float builtMaxImageH_ = -1.0f;
+  std::wstring builtFontFamily_;
+  std::wstring builtCodeFamily_;
+  bool builtLayoutValid_ = false;
   std::vector<Utterance> utterances_;
   std::vector<TocRow> tocRows_;
   float tocContentHeight_ = 0.0f;
