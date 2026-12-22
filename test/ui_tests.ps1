@@ -203,10 +203,17 @@ try {
     Send-BvHotkey -Hwnd $h -Id 1
     $st = Wait-State $h { param($s) $s.TtsState -eq 2 }
     Check ($st.TtsState -eq 2) '再按一次：暂停朗读' "tts=$($st.TtsState)"
+    $uttPaused = $st.Utterance
+    Start-Sleep -Milliseconds 600
+    $st2 = Get-BvState $h
+    Check ($st2.TtsState -eq 2 -and $st2.Utterance -eq $uttPaused) '暂停期间保持暂停、当前句不前进' "tts=$($st2.TtsState) utt=$($st2.Utterance) paused@$uttPaused"
 
     Send-BvHotkey -Hwnd $h -Id 1
     $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
     Check ($st.TtsState -eq 1) '再按一次：继续朗读' "tts=$($st.TtsState)"
+    # 回归：暂停后继续，当前句读完后应自动接着读下一句，而不是停住
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 -and $s.Utterance -gt $uttPaused } -TimeoutMs 12000
+    Check ($st.TtsState -eq 1 -and $st.Utterance -gt $uttPaused) '暂停后继续：当前句读完后自动接下一句' "tts=$($st.TtsState) utt=$($st.Utterance) paused@$uttPaused"
 
     Send-BvHotkey -Hwnd $h -Id 2
     $st = Wait-State $h { param($s) $s.TtsState -eq 0 -and $s.Utterance -eq -1 }

@@ -1575,6 +1575,11 @@ void MainWindow::StartUtterance(int index) {
 }
 
 void MainWindow::PollUtterance() {
+    // 暂停时保留轮询定时器（不能 KillTimer），否则继续朗读后没有定时器推动下一句，
+    // 当前句读完就会停住；只有真正空闲时才停掉定时器。
+    if (ttsState_ == TtsState::Paused) {
+        return;
+    }
     if (ttsState_ != TtsState::Playing) {
         KillTimer(hwnd_, kTimerTtsPoll);
         return;
@@ -1607,6 +1612,8 @@ void MainWindow::ResumeReading() {
     }
     tts_.Resume();
     ttsState_ = TtsState::Playing;
+    // 恢复朗读时确保轮询定时器在运行，当前句读完后才能自动接下一句。
+    SetTimer(hwnd_, kTimerTtsPoll, 100, nullptr);
     UpdateLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
     SetStatus(L"继续朗读", 1500);
