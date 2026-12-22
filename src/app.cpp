@@ -87,23 +87,23 @@ const MarginPreset kMarginPresets[] = {
     {16, L"很窄"}, {40, L"窄"}, {72, L"标准"}, {112, L"宽"}, {160, L"更宽"}, {240, L"超宽"},
 };
 
-// 暖纸色主题
-constexpr UINT32 kColPaper = 0xF7F3EB;
-constexpr UINT32 kColSurface = 0xFFFDF9;
-constexpr UINT32 kColSidebar = 0xEFE9DC;
-constexpr UINT32 kColBorder = 0xE1D8C6;
-constexpr UINT32 kColText = 0x2B2622;
-constexpr UINT32 kColMuted = 0x8A7F70;
+// 白色背景主题
+constexpr UINT32 kColPaper = 0xFFFFFF;
+constexpr UINT32 kColSurface = 0xFFFFFF;
+constexpr UINT32 kColSidebar = 0xF7F7F7;
+constexpr UINT32 kColBorder = 0xE5E5E5;
+constexpr UINT32 kColText = 0x1F1F1F;
+constexpr UINT32 kColMuted = 0x7A7A7A;
 constexpr UINT32 kColAccent = 0xB4532A;
 constexpr UINT32 kColAccentHover = 0x9C4521;
-constexpr UINT32 kColAccentSoft = 0xF3E4D8;
+constexpr UINT32 kColAccentSoft = 0xF5E6DE;
 constexpr UINT32 kColHighlight = 0xFFE08A;
-constexpr UINT32 kColCodeBg = 0xECE5D6;
-constexpr UINT32 kColQuoteBar = 0xC9A27E;
-constexpr UINT32 kColQuoteText = 0x5E564C;
-constexpr UINT32 kColHover = 0xF1EADF;
-constexpr UINT32 kColScrollThumb = 0xC9BDA8;
-constexpr UINT32 kColScrollThumbHot = 0xA89A82;
+constexpr UINT32 kColCodeBg = 0xF3F4F6;
+constexpr UINT32 kColQuoteBar = 0xBDBDBD;
+constexpr UINT32 kColQuoteText = 0x4B5563;
+constexpr UINT32 kColHover = 0xF0F0F0;
+constexpr UINT32 kColScrollThumb = 0xC4C4C4;
+constexpr UINT32 kColScrollThumbHot = 0x9A9A9A;
 
 const wchar_t* const kFontFamilies[][2] = {
     {L"Microsoft YaHei", L"微软雅黑"},

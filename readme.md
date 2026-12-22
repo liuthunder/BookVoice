@@ -1,6 +1,6 @@
 # BookVoice
 
-BookVoice 是一个 Windows 本地电子书阅读器（C++ / Win32 / Direct2D），用来读 PDF、EPUB、TXT、Markdown，并且能把书读给你听。界面是暖纸色单窗口，阅读区自动重排文字，不依赖浏览器内核；朗读用 Windows 自带语音（SAPI），**在窗口最小化或别的程序在前台时，也能用全局热键开始、暂停、继续、停止朗读**。
+BookVoice 是一个 Windows 本地电子书阅读器（C++ / Win32 / Direct2D），用来读 PDF、EPUB、TXT、Markdown，并且能把书读给你听。界面是白色背景单窗口，阅读区自动重排文字，不依赖浏览器内核；朗读用 Windows 自带语音（SAPI），**在窗口最小化或别的程序在前台时，也能用全局热键开始、暂停、继续、停止朗读**。
 
 ![欢迎页](docs/media/welcome.png)
 
