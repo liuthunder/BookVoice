@@ -5,12 +5,14 @@
 #include <d2d1helper.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <wincodec.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
 
+#include "resource.h"
 #include "util.h"
 
 using Microsoft::WRL::ComPtr;
@@ -93,6 +95,12 @@ bool PointInRectF(const D2D1_RECT_F& r, D2D1_POINT_2F p) {
 MainWindow::MainWindow(HINSTANCE instance) : instance_(instance) {}
 
 MainWindow::~MainWindow() {
+    if (iconBig_ != nullptr) {
+        DestroyIcon(iconBig_);
+    }
+    if (iconSmall_ != nullptr) {
+        DestroyIcon(iconSmall_);
+    }
     if (hotkeyToggleOk_) {
         UnregisterHotKey(hwnd_, kHotkeyToggle);
     }
@@ -109,6 +117,10 @@ bool MainWindow::RegisterWindowClass(HINSTANCE instance) {
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
+    wc.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                             GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     wc.lpszClassName = kMainWindowClass;
     if (RegisterClassExW(&wc) != 0) {
         return true;
@@ -212,6 +224,19 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
+            // 窗口图标：标题栏/任务栏/Alt+Tab 使用多尺寸 ico 中与目标尺寸最接近的帧
+            iconBig_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                                     GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+                                                     LR_DEFAULTCOLOR));
+            iconSmall_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                                                       GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                                       LR_DEFAULTCOLOR));
+            if (iconBig_ != nullptr) {
+                SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(iconBig_));
+            }
+            if (iconSmall_ != nullptr) {
+                SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(iconSmall_));
+            }
             CreateGraphicResources();
             hotkeyToggleOk_ = RegisterHotKey(hwnd_, kHotkeyToggle, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Z') != FALSE;
             hotkeyStopOk_ = RegisterHotKey(hwnd_, kHotkeyStop, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'S') != FALSE;
@@ -391,6 +416,14 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             KillTimer(hwnd_, kTimerTtsPoll);
             KillTimer(hwnd_, kTimerStatus);
+            if (iconBig_ != nullptr) {
+                DestroyIcon(iconBig_);
+                iconBig_ = nullptr;
+            }
+            if (iconSmall_ != nullptr) {
+                DestroyIcon(iconSmall_);
+                iconSmall_ = nullptr;
+            }
             PostQuitMessage(0);
             return 0;
         }
@@ -572,11 +605,54 @@ bool MainWindow::EnsureRenderTarget() {
         return false;
     }
     CreateBrushes();
+    EnsureLogoBitmap();
     return true;
+}
+
+void MainWindow::EnsureLogoBitmap() {
+    if (logoBitmap_ || !rt_) {
+        return;
+    }
+    // 从内嵌 RCDATA 的 256x256 PNG 解码欢迎页 logo
+    HRSRC res = FindResourceW(instance_, MAKEINTRESOURCEW(IDR_LOGO_PNG), RT_RCDATA);
+    if (res == nullptr) {
+        return;
+    }
+    const DWORD size = SizeofResource(instance_, res);
+    HGLOBAL handle = LoadResource(instance_, res);
+    const void* ptr = handle != nullptr ? LockResource(handle) : nullptr;
+    if (ptr == nullptr || size == 0) {
+        return;
+    }
+    ComPtr<IWICImagingFactory> wic;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) {
+        return;
+    }
+    ComPtr<IWICStream> stream;
+    if (FAILED(wic->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(static_cast<BYTE*>(const_cast<void*>(ptr)), size))) {
+        return;
+    }
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) {
+        return;
+    }
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, &frame))) {
+        return;
+    }
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(wic->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0f,
+                                     WICBitmapPaletteTypeCustom))) {
+        return;
+    }
+    rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, logoBitmap_.GetAddressOf());
 }
 
 void MainWindow::DiscardRenderTarget() {
     rt_.Reset();
+    logoBitmap_.Reset();
     brushBg_.Reset();
     brushSurface_.Reset();
     brushSidebar_.Reset();
@@ -1098,14 +1174,18 @@ void MainWindow::PaintWelcome() {
     const float cx = clientW_ * 0.5f;
     const D2D1_RECT_F logo = welcomeLogoRect_;
     if (logo.bottom > logo.top) {
-        FillRoundRect(logo, 18.0f, brushAccent_.Get());
-        // 白色书本图案
-        FillRoundRect(D2D1::RectF(cx - 25.0f, logo.top + 19.0f, cx - 3.0f, logo.bottom - 23.0f), 3.0f, brushWhite_.Get());
-        FillRoundRect(D2D1::RectF(cx + 3.0f, logo.top + 19.0f, cx + 25.0f, logo.bottom - 23.0f), 3.0f, brushWhite_.Get());
-        for (int i = 0; i < 3; ++i) {
-            const float ly = logo.top + 28.0f + i * 8.0f;
-            rt_->FillRectangle(D2D1::RectF(cx - 20.0f, ly, cx - 8.0f, ly + 2.0f), brushAccent_.Get());
-            rt_->FillRectangle(D2D1::RectF(cx + 8.0f, ly, cx + 20.0f, ly + 2.0f), brushAccent_.Get());
+        if (!logoBitmap_) {
+            EnsureLogoBitmap();
+        }
+        if (logoBitmap_) {
+            rt_->DrawBitmap(logoBitmap_.Get(), logo, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        } else {
+            // 兜底：资源解码失败时退回矢量绘制
+            FillRoundRect(logo, 18.0f, brushAccent_.Get());
+            FillRoundRect(D2D1::RectF(cx - 25.0f, logo.top + 19.0f, cx - 3.0f, logo.bottom - 23.0f), 3.0f,
+                          brushWhite_.Get());
+            FillRoundRect(D2D1::RectF(cx + 3.0f, logo.top + 19.0f, cx + 25.0f, logo.bottom - 23.0f), 3.0f,
+                          brushWhite_.Get());
         }
     }
 

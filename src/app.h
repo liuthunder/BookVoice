@@ -72,6 +72,7 @@ class MainWindow {
   void CreateGraphicResources();
   void CreateBrushes();
   void CreateUiFormats();
+  void EnsureLogoBitmap();
   bool EnsureRenderTarget();
   void DiscardRenderTarget();
   void UpdateDpi(UINT dpi, const RECT* suggested);
@@ -160,6 +161,8 @@ class MainWindow {
 
   HINSTANCE instance_ = nullptr;
   HWND hwnd_ = nullptr;
+  HICON iconBig_ = nullptr;    // WM_SETICON 设置的窗口大图标（DestroyIcon 释放）
+  HICON iconSmall_ = nullptr;  // WM_SETICON 设置的窗口小图标
   Config config_;
 
   // 文档状态
@@ -203,6 +206,7 @@ class MainWindow {
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushHover_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushScrollThumb_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushScrollThumbHot_;
+  Microsoft::WRL::ComPtr<ID2D1Bitmap> logoBitmap_;  // 欢迎页 logo（设备相关位图，随渲染目标重建）
 
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtUi_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtUiBold_;

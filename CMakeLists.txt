@@ -69,6 +69,7 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/app.cpp")
         src/layout.cpp
         src/tts.cpp
         src/config.cpp
+        resources/BookVoice.rc
     )
     target_link_libraries(BookVoice PRIVATE
         BookVoiceCore
@@ -85,6 +86,7 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/app.cpp")
         advapi32
         dwmapi
         uxtheme
+        windowscodecs
     )
     bookvoice_copy_runtime(BookVoice)
 

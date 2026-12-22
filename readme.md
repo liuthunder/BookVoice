@@ -143,7 +143,9 @@ BookVoice/
 │  ├─ layout.h/.cpp     单章排版（IDWriteTextLayout、命中测试、高亮矩形）
 │  ├─ tts.h/.cpp        SAPI 5 朗读封装
 │  ├─ config.h/.cpp     config.ini 读写（设置、最近阅读、阅读位置）
+│  ├─ resource.h        资源 ID（应用图标、欢迎页 logo）
 │  └─ util.h/.cpp       UTF-8/GB18030 解码、字符串、实体解码等工具
+├─ resources/           图标资源：BookVoice.ico（多尺寸应用图标）、BookVoice.png、BookVoice.rc
 ├─ test/                单元测试与界面自动化测试
 ├─ samples/             各格式测试样本（含生成脚本 gen_samples.py）
 ├─ 3rd/                 第三方库（pdfium、miniz）
