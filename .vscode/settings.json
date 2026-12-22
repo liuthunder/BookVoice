@@ -1,0 +1,31 @@
+{
+  "files.encoding": "utf8",
+  "files.eol": "\r\n",
+  "files.autoGuessEncoding": false,
+  "actionButtons": [
+    {
+      "text": "构建",
+      "tooltip": "cmake --build build --config RelWithDebInfo",
+      "command": "workbench.action.tasks.runTask",
+      "args": "BookVoice: 构建 (RelWithDebInfo)"
+    },
+    {
+      "text": "运行",
+      "tooltip": "启动 dist\\BookVoice.exe",
+      "command": "workbench.action.tasks.runTask",
+      "args": "BookVoice: 运行"
+    },
+    {
+      "text": "回归测试",
+      "tooltip": "构建 + 单元测试 + 界面自动化测试（test_reg.bat）",
+      "command": "workbench.action.tasks.runTask",
+      "args": "BookVoice: 回归测试"
+    },
+    {
+      "text": "发布",
+      "tooltip": "构建并发布到 D:\\syn\\tools\\BookVoice",
+      "command": "workbench.action.tasks.runTask",
+      "args": "BookVoice: 发布"
+    }
+  ]
+}

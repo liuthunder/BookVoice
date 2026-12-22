@@ -1,0 +1,403 @@
+#include <windows.h>
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "document.h"
+#include "util.h"
+
+using namespace bv;
+
+namespace {
+
+int g_pass = 0;
+int g_fail = 0;
+
+void Check(bool cond, const std::string& what) {
+    if (cond) {
+        ++g_pass;
+        printf("PASS: %s\n", what.c_str());
+    } else {
+        ++g_fail;
+        printf("FAIL: %s\n", what.c_str());
+    }
+}
+
+std::string N(const std::wstring& w) {
+    return WideToUtf8(w);
+}
+
+std::wstring JoinBlocks(const Document& doc, size_t chapter = 0) {
+    std::wstring out;
+    if (chapter >= doc.chapters.size()) {
+        return out;
+    }
+    for (const auto& b : doc.chapters[chapter].blocks) {
+        out += b.plain;
+        out.push_back(L'|');
+    }
+    return out;
+}
+
+void TestUtil() {
+    Check(Utf8ToWide("中文ABC") == L"中文ABC", "utf8 <-> wide roundtrip");
+    Check(DecodeEntities(L"a &amp; b &#20013;&#x6587; &lt;x&gt;") == L"a & b 中文 <x>", "decode entities");
+    Check(IsCjk(L'中') && !IsCjk(L'A'), "IsCjk");
+
+    // GBK 编码回退。
+    const std::wstring src = L"中文测试，包含标点。";
+    const int need = WideCharToMultiByte(936, 0, src.c_str(), static_cast<int>(src.size()), nullptr, 0, nullptr, nullptr);
+    std::string gbk(static_cast<size_t>(need), '\0');
+    WideCharToMultiByte(936, 0, src.c_str(), static_cast<int>(src.size()), gbk.data(), need, nullptr, nullptr);
+    Check(DecodeTextBytes(gbk.data(), gbk.size()) == src, "decode GBK fallback");
+
+    // UTF-16LE BOM。
+    std::string u16;
+    u16.push_back(static_cast<char>(0xFF));
+    u16.push_back(static_cast<char>(0xFE));
+    for (wchar_t c : src) {
+        u16.push_back(static_cast<char>(c & 0xFF));
+        u16.push_back(static_cast<char>((c >> 8) & 0xFF));
+    }
+    Check(DecodeTextBytes(u16.data(), u16.size()) == src, "decode UTF-16LE BOM");
+}
+
+void TestTxt() {
+    const std::wstring text =
+        L"楔子\r\n"
+        L"这是第一段，\r\n"
+        L"硬换行应当合并。\r\n"
+        L"\r\n"
+        L"这是第二段，开头有缩进。\r\n"
+        L"第一章 初见\r\n"
+        L"　　第一章的正文。他说：“你好！”\r\n"
+        L"　　“再见。”\r\n"
+        L"第二章 再会\r\n"
+        L"第二章正文内容。\r\n";
+    const std::string utf8 = WideToUtf8(text);
+    std::vector<uint8_t> bytes(utf8.begin(), utf8.end());
+    Document doc;
+    std::wstring err;
+    const bool ok = ParseTxtBytes(bytes, doc, err);
+    Check(ok, "txt parse ok");
+    Check(doc.chapters.size() == 3, "txt chapter count = 3 (actual " + std::to_string(doc.chapters.size()) + ")");
+    if (doc.chapters.size() == 3) {
+        Check(doc.chapters[0].title == L"楔子", "txt first chapter title: " + N(doc.chapters[0].title));
+        const std::wstring ch0 = JoinBlocks(doc, 0);
+        Check(ch0.find(L"这是第一段，硬换行应当合并。") != std::wstring::npos, "txt merges hard-wrapped lines: " + N(ch0));
+        Check(ch0.find(L"这是第二段，开头有缩进。") != std::wstring::npos, "txt splits indented paragraph");
+        Check(doc.chapters[1].title == L"第一章 初见", "txt chapter 2 title");
+        Check(doc.chapters[2].title == L"第二章 再会", "txt chapter 3 title");
+        Check(doc.chapters[1].blocks.size() == 2, "txt dialogue lines become two paragraphs: " +
+              std::to_string(doc.chapters[1].blocks.size()));
+    }
+    Check(doc.chapters[0].blocks[0].docStart == 0, "txt docStart offset starts at 0");
+    Check(doc.totalChars > 30, "txt totalChars computed");
+
+    // 没有章节标题的大文本应被自动拆章。
+    std::wstring big;
+    for (int i = 0; i < 600; ++i) {
+        big += L"这是第" + std::to_wstring(i) + L"段普通的正文内容，用来测试超长文本自动分章。\r\n";
+    }
+    // 每段加空行，避免合并。
+    std::wstring bigSpaced;
+    for (int i = 0; i < 600; ++i) {
+        bigSpaced += L"这是第" + std::to_wstring(i) + L"段普通的正文内容，用来测试超长文本自动分章。\r\n\r\n";
+    }
+    const std::string bigUtf8 = WideToUtf8(bigSpaced);
+    std::vector<uint8_t> bigBytes(bigUtf8.begin(), bigUtf8.end());
+    Document bigDoc;
+    ParseTxtBytes(bigBytes, bigDoc, err);
+    Check(bigDoc.chapters.size() > 1, "txt oversized text splits into chapters: " + std::to_string(bigDoc.chapters.size()));
+    Check(bigDoc.chapters[0].blocks.size() > 10, "txt split keeps blocks");
+}
+
+void TestMarkdown() {
+    const std::wstring md =
+        L"# 第一章 标题\n\n"
+        L"这是**加粗**和 *斜体*，还有 `code` 与 [链接](https://example.com)。\n"
+        L"同一段换行。\n\n"
+        L"> 引用内容\n"
+        L"> 第二行\n\n"
+        L"- 项目一\n"
+        L"- 项目二\n"
+        L"  - 子项目\n\n"
+        L"1. 有序项\n"
+        L"2. 有序项二\n\n"
+        L"```cpp\n"
+        L"int main() { return 0; }\n"
+        L"```\n\n"
+        L"| 名称 | 数值 |\n"
+        L"| --- | --- |\n"
+        L"| 甲 | 1 |\n"
+        L"| 乙 | 22 |\n\n"
+        L"---\n\n"
+        L"# 第二章 续篇\n\n"
+        L"## 第二节\n\n"
+        L"第二节内容。\n\n"
+        L"Setext 标题\n"
+        L"------------\n\n"
+        L"结束段落。\n";
+    Document doc;
+    std::wstring err;
+    ParseMarkdownText(md, doc, err);
+    Check(doc.chapters.size() == 2, "md chapters by H1: " + std::to_string(doc.chapters.size()) + " [" +
+          (doc.chapters.size() > 0 ? N(doc.chapters[0].title) : "") + " | " +
+          (doc.chapters.size() > 1 ? N(doc.chapters[1].title) : "") + "]");
+    if (doc.chapters.size() >= 2) {
+        Check(doc.chapters[1].title == L"第二章 续篇", "md second chapter title");
+        const std::wstring ch1 = JoinBlocks(doc, 1);
+        Check(ch1.find(L"第二节") != std::wstring::npos && ch1.find(L"Setext 标题") != std::wstring::npos &&
+                  ch1.find(L"结束段落。") != std::wstring::npos,
+              "md H2/Setext headings stay inside H1 chapter");
+    }
+    if (doc.chapters.size() >= 1) {
+        const auto& blocks = doc.chapters[0].blocks;
+        bool hasBold = false, hasItalic = false, hasCode = false, hasLink = false, hasQuote = false, hasList = false;
+        bool hasCodeBlock = false, hasTable = false, hasRule = false;
+        for (const auto& b : blocks) {
+            for (const auto& r : b.runs) {
+                if (r.flags & kInlineBold) hasBold = true;
+                if (r.flags & kInlineItalic) hasItalic = true;
+                if (r.flags & kInlineCode) hasCode = true;
+                if (r.flags & kInlineUnderline) hasLink = true;
+            }
+            if (b.style == BlockStyle::Quote) hasQuote = true;
+            if (b.style == BlockStyle::ListItem) hasList = true;
+            if (b.style == BlockStyle::Code) {
+                if (b.plain.find(L"int main") != std::wstring::npos) hasCodeBlock = true;
+                if (b.plain.find(L"│") != std::wstring::npos) hasTable = true;
+            }
+            if (b.style == BlockStyle::Rule) hasRule = true;
+        }
+        Check(hasBold, "md inline bold");
+        Check(hasItalic, "md inline italic");
+        Check(hasCode, "md inline code");
+        Check(hasLink, "md inline link underline");
+        Check(hasQuote, "md blockquote");
+        Check(hasList, "md list item");
+        Check(hasCodeBlock, "md fenced code block");
+        Check(hasTable, "md table as monospace block");
+        Check(hasRule, "md horizontal rule");
+        const std::wstring ch0 = JoinBlocks(doc, 0);
+        Check(ch0.find(L"同一段换行") != std::wstring::npos, "md paragraph continuation merged");
+    }
+}
+
+void TestHtml() {
+    const std::wstring html =
+        L"<html><head><title>测试文档</title><style>p{color:red}</style></head><body>"
+        L"<h1 id=\"top\">标题一</h1>"
+        L"<p>第一段<strong>加粗</strong>和<em>斜体</em>，以及<code>code()</code>。</p>"
+        L"<p>中文\n  换行 不 加空格，English words   collapse.</p>"
+        L"<blockquote><p>引用段落</p></blockquote>"
+        L"<ul><li>条目一</li><li>条目二</li></ul>"
+        L"<pre>line1\n  line2</pre>"
+        L"<script>var a = 1;</script>"
+        L"<p id=\"p2\">带锚点的段落 &amp; 实体。</p>"
+        L"</body></html>";
+    Chapter ch;
+    std::vector<HtmlAnchor> anchors;
+    std::wstring title;
+    ParseHtmlToBlocks(html, ch, &anchors, &title);
+    Check(title == L"测试文档", "html title captured: " + N(title));
+    bool h1 = false, strong = false, em = false, code = false, quote = false, list = false, pre = false, scriptSkipped = true;
+    for (const auto& b : ch.blocks) {
+        if (b.style == BlockStyle::H1 && b.plain == L"标题一") h1 = true;
+        if (b.style == BlockStyle::Quote) quote = true;
+        if (b.style == BlockStyle::ListItem) list = true;
+        if (b.style == BlockStyle::Code) pre = true;
+        for (const auto& r : b.runs) {
+            if (r.flags & kInlineBold) strong = true;
+            if (r.flags & kInlineItalic) em = true;
+            if (r.flags & kInlineCode) code = true;
+        }
+        if (b.plain.find(L"var a") != std::wstring::npos) scriptSkipped = false;
+    }
+    Check(h1, "html heading");
+    Check(strong && em && code, "html inline styles");
+    Check(quote, "html blockquote");
+    Check(list, "html list items");
+    Check(pre, "html pre block");
+    Check(scriptSkipped, "html script skipped");
+    bool foundP = false, anchorP = false;
+    for (const auto& b : ch.blocks) {
+        if (b.plain.find(L"中文换行不加空格") != std::wstring::npos) foundP = true;
+        if (b.plain.find(L"实体") != std::wstring::npos) {
+            anchorP = true;
+            Check(b.plain.find(L"段落&实体") != std::wstring::npos, "html entity decoded: " + N(b.plain));
+        }
+    }
+    Check(foundP, "html CJK whitespace collapse without space");
+    Check(anchorP, "html anchor paragraph parsed");
+    bool hasAnchor = false;
+    for (const auto& a : anchors) {
+        if (a.name == L"p2") {
+            hasAnchor = true;
+            Check(a.block >= 0 && a.block < static_cast<int>(ch.blocks.size()) &&
+                      ch.blocks[static_cast<size_t>(a.block)].plain.find(L"实体") != std::wstring::npos,
+                  "html anchor maps to block");
+        }
+    }
+    Check(hasAnchor, "html anchor recorded");
+}
+
+void TestUtterances() {
+    const std::wstring md =
+        L"# 标题\n\n"
+        L"第一句。第二句！Third sentence? 第四句有很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长，后面继续。\n\n"
+        L"```\ncode should be skipped\n```\n";
+    Document doc;
+    std::wstring err;
+    ParseMarkdownText(md, doc, err);
+    auto utts = BuildUtterances(doc);
+    Check(utts.size() >= 5, "utterances built: " + std::to_string(utts.size()));
+    bool hasCode = false;
+    int chapter = 0, block = 0, start = 0, len = 0;
+    for (const auto& u : utts) {
+        if (u.chapter == chapter && u.block == block && u.start == start && u.len == len) {
+            // placeholder
+        }
+        const std::wstring text = doc.chapters[u.chapter].blocks[u.block].plain.substr(u.start, u.len);
+        if (text.find(L"code should") != std::wstring::npos) hasCode = true;
+        Check(u.len <= 210, "utterance length bounded (" + std::to_string(u.len) + ")");
+        Check(u.docStart == doc.chapters[u.chapter].blocks[u.block].docStart + u.start, "utterance docStart consistent");
+        int cjk = 0;
+        for (wchar_t c : text) if (IsCjk(c) || IsAsciiAlnum(c)) cjk++;
+        if (cjk == 0) Check(false, "utterance has speakable chars");
+    }
+    Check(!hasCode, "utterances skip code blocks");
+
+    std::vector<std::pair<int, int>> spans;
+    SplitSentences(L"你好。“今天天气不错！”他说。", spans);
+    Check(spans.size() == 3, "sentence split with closing quote: " + std::to_string(spans.size()));
+}
+
+void TestFiles(const std::wstring& samplesDir) {
+    // EPUB 样本。
+    {
+        const std::wstring p = samplesDir + L"\\sample.epub";
+        if (FileExists(p)) {
+            Document doc;
+            std::wstring err;
+            const bool ok = ParseEpubFile(p, doc, err);
+            Check(ok, "epub parse: " + N(err));
+            if (ok) {
+                Check(doc.title == L"BookVoice 测试书", "epub metadata title: " + N(doc.title));
+                Check(doc.chapters.size() == 3, "epub spine chapter count: " + std::to_string(doc.chapters.size()));
+                Check(doc.toc.size() >= 3, "epub toc entries: " + std::to_string(doc.toc.size()));
+                if (!doc.toc.empty()) {
+                    bool foundNested = false;
+                    for (const auto& t : doc.toc) {
+                        if (t.level > 0) foundNested = true;
+                    }
+                    Check(foundNested, "epub toc nested level");
+                }
+                bool chinese = false, boldSeen = false;
+                for (const auto& ch : doc.chapters) {
+                    for (const auto& b : ch.blocks) {
+                        if (b.plain.find(L"第一章") != std::wstring::npos) chinese = true;
+                        for (const auto& r : b.runs) {
+                            if (r.flags & kInlineBold) boldSeen = true;
+                        }
+                    }
+                }
+                Check(chinese, "epub chinese text parsed");
+                Check(boldSeen, "epub inline bold preserved");
+            }
+        } else {
+            printf("SKIP: epub sample not found: %s\n", N(p).c_str());
+        }
+    }
+    // EPUB2（仅 NCX 目录）。
+    {
+        const std::wstring p = samplesDir + L"\\sample_ncx.epub";
+        if (FileExists(p)) {
+            Document doc;
+            std::wstring err;
+            const bool ok = ParseEpubFile(p, doc, err);
+            Check(ok, "epub2(ncx) parse: " + N(err));
+            if (ok) {
+                Check(doc.toc.size() == 4, "epub2 ncx toc entries: " + std::to_string(doc.toc.size()));
+                bool nested = false;
+                for (const auto& t : doc.toc) {
+                    if (t.level > 0 && t.block > 0) nested = true;
+                }
+                Check(nested, "epub2 ncx nested anchor maps to block");
+            }
+        }
+    }
+
+    // PDF 样本。
+    {
+        const std::wstring p = samplesDir + L"\\sample.pdf";
+        if (FileExists(p)) {
+            Document doc;
+            std::wstring err;
+            const bool ok = ParsePdfFile(p, doc, err);
+            Check(ok, "pdf parse: " + N(err));
+            if (ok) {
+                Check(doc.chapters.size() >= 2, "pdf pages: " + std::to_string(doc.chapters.size()));
+                std::wstring all;
+                for (const auto& ch : doc.chapters) {
+                    for (const auto& b : ch.blocks) {
+                        all += b.plain;
+                        all.push_back(L'\n');
+                    }
+                }
+                Check(all.find(L"BookVoice PDF") != std::wstring::npos, "pdf extracts English heading");
+                Check(all.find(L"中文段落") != std::wstring::npos, "pdf extracts Chinese text");
+                Check(!doc.toc.empty(), "pdf toc generated");
+            }
+        } else {
+            printf("SKIP: pdf sample not found: %s\n", N(p).c_str());
+        }
+    }
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    std::wstring samplesDir = L"samples";
+    if (argc >= 2) {
+        samplesDir = argv[1];
+    }
+    if (argc >= 3) {
+        // 诊断模式：BookVoiceTests.exe samples <文件1> [文件2 ...]
+        for (int i = 2; i < argc; ++i) {
+            const std::wstring path = argv[i];
+            const ULONGLONG t0 = GetTickCount64();
+            Document doc;
+            std::wstring err;
+            const bool ok = LoadDocumentFile(path, doc, err);
+            const ULONGLONG dt = GetTickCount64() - t0;
+            printf("\n[FILE] %s\n", N(path).c_str());
+            if (!ok) {
+                printf("  LOAD FAILED: %s\n", N(err).c_str());
+                continue;
+            }
+            auto utts = BuildUtterances(doc);
+            printf("  format=%s title=%s chapters=%zu toc=%zu chars=%d utterances=%zu time=%llums\n", N(doc.format).c_str(),
+                   N(doc.title).c_str(), doc.chapters.size(), doc.toc.size(), doc.totalChars, utts.size(), dt);
+            if (!doc.chapters.empty() && !doc.chapters[0].blocks.empty()) {
+                std::wstring snippet = doc.chapters[0].blocks[0].plain.substr(0, 60);
+                printf("  first block: %s\n", N(snippet).c_str());
+            }
+            for (size_t k = 0; k < std::min<size_t>(doc.toc.size(), 4); ++k) {
+                printf("  toc[%zu] L%d ch%d b%d: %s\n", k, doc.toc[k].level, doc.toc[k].chapter, doc.toc[k].block,
+                       N(doc.toc[k].title).c_str());
+            }
+        }
+        return 0;
+    }
+    TestUtil();
+    TestTxt();
+    TestMarkdown();
+    TestHtml();
+    TestUtterances();
+    TestFiles(samplesDir);
+    printf("\nPassed: %d, Failed: %d\n", g_pass, g_fail);
+    return g_fail == 0 ? 0 : 1;
+}

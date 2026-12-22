@@ -1,0 +1,50 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "BookVoice: 构建 (RelWithDebInfo)",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-Command",
+        "$m=Get-ChildItem 'C:\\Program Files\\Microsoft Visual Studio\\18\\*\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if(-not (Test-Path build\\CMakeCache.txt)){ & $m.FullName -S . -B build -G 'Visual Studio 18 2026' -A x64 }; & $m.FullName --build build --config RelWithDebInfo"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "BookVoice: 运行",
+      "type": "shell",
+      "command": "${workspaceFolder}\\dist\\BookVoice.exe",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "BookVoice: 回归测试",
+      "type": "shell",
+      "command": "cmd",
+      "args": ["/c", "test_reg.bat"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "BookVoice: 回归测试 (不重新构建)",
+      "type": "shell",
+      "command": "cmd",
+      "args": ["/c", "test_reg.bat -nobuild"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "BookVoice: 发布",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\发布.ps1"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}

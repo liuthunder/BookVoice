@@ -1,0 +1,57 @@
+#pragma once
+
+#include <windows.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace bv {
+
+struct RecentEntry {
+    std::wstring path;
+    std::wstring title;
+    int percent = 0;
+};
+
+struct SavedPosition {
+    int chapter = 0;
+    int block = 0;
+    bool valid = false;
+};
+
+// 配置与阅读进度持久化：%APPDATA%\BookVoice\config.ini（可用环境变量 BOOKVOICE_CONFIG_DIR 覆盖目录）。
+class Config {
+ public:
+  void Load();
+  bool Save() const;
+
+  static std::wstring ConfigDir();
+  static std::wstring ConfigFilePath();
+
+  // [general]
+  int fontSize = 20;
+  std::wstring fontFamily = L"Microsoft YaHei";
+  std::wstring voiceTokenId;
+  int rate = 0;
+  bool sidebarVisible = true;
+  int winX = 0;
+  int winY = 0;
+  int winW = 1180;
+  int winH = 820;
+  bool maximized = false;
+
+  // [recent]
+  std::vector<RecentEntry> recent;
+  void AddRecent(const std::wstring& path, const std::wstring& title, int percent);
+  void UpdateRecentPercent(const std::wstring& path, int percent);
+
+  // [positions]
+  SavedPosition GetPosition(const std::wstring& path) const;
+  void SetPosition(const std::wstring& path, int chapter, int block);
+
+ private:
+  std::vector<std::pair<std::wstring, SavedPosition>> positions_;
+};
+
+}  // namespace bv

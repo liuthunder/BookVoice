@@ -1,0 +1,159 @@
+# BookVoice
+
+BookVoice 是一个 Windows 本地电子书阅读器（C++ / Win32 / Direct2D），用来读 PDF、EPUB、TXT、Markdown，并且能把书读给你听。界面是暖纸色单窗口，阅读区自动重排文字，不依赖浏览器内核；朗读用 Windows 自带语音（SAPI），**在窗口最小化或别的程序在前台时，也能用全局热键开始、暂停、继续、停止朗读**。
+
+![欢迎页](docs/media/welcome.png)
+
+## 功能
+
+- **四种格式**：PDF、EPUB、TXT、Markdown，拖文件到窗口或命令行直接打开。
+- **浏览**：目录侧栏、章节切换、滚动、自定义滚动条、进度条、全屏；字号、正文字体可调；会自动记住上次读到哪一章。
+- **朗读**：从当前段朗读，或双击正文任意段落从那里开始；当前朗读的句子在页面上用淡黄色高亮；可在“更多”菜单里选语音、调语速。
+- **全局热键**（任何程序在前台都有效）：
+
+  | 热键 | 作用 |
+  | --- | --- |
+  | `Ctrl + Alt + Space` | 开始朗读 → 暂停 → 继续（按一次切换一次） |
+  | `Ctrl + Alt + S` | 停止朗读 |
+
+- **最近阅读**：欢迎页列出最近读过的 5 本书，点一下接着读。
+- **单实例**：程序只运行一个窗口；再次双击 exe（或双击另一个电子书文件）会把文件转给已打开的窗口。
+
+## 界面与阅读效果
+
+Markdown（标题、粗斜体、引用、列表、代码块）：
+
+![Markdown 阅读](docs/media/reading_md.png)
+
+EPUB（目录带嵌套层级，正文按 XHTML 结构重排）：
+
+![EPUB 阅读](docs/media/reading_epub.png)
+
+PDF（pdfium 提取文字后按正文重新排版；扫描页会提示“本页没有可提取的文字”）：
+
+![PDF 阅读](docs/media/reading_pdf.png)
+
+真实 PDF 书籍（《大模型基础+完整版》，290 页，约 1.9 秒打开，目录按书签生成）：
+
+![真实 PDF 阅读](docs/media/reading_real_pdf.png)
+
+朗读中：当前句子黄色高亮，顶部按钮变为“Ⅱ 暂停”，状态栏显示“朗读中”：
+
+![朗读中](docs/media/tts_playing.png)
+
+## 支持的格式
+
+| 格式 | 扩展名 | 说明 |
+| --- | --- | --- |
+| 纯文本 | `.txt` | 自动识别 UTF-8 / UTF-16 / GB18030（GBK）；按“第X章”“序章”“楔子”等行自动分章，没有章节标题时整篇一章 |
+| Markdown | `.md` `.markdown` | 标题、段落、加粗/斜体/行内代码、引用、有序/无序列表（含嵌套）、围栏代码块、分隔线、表格（转成等宽对齐文本）；按一级标题分章，没有 H1 时按二级标题分章 |
+| EPUB | `.epub` | 支持 EPUB 2（NCX）与 EPUB 3（nav）目录，含嵌套锚点；正文按 XHTML 结构排版（标题/段落/引用/列表/代码/粗斜体） |
+| PDF | `.pdf` | 基于 pdfium 提取文字，按字号/行距/缩进合并段落并识别标题；有书签则按书签分章，没有则每页一章；纯扫描图片页会明确提示 |
+
+## 使用
+
+### 运行
+
+- 双击 `dist\BookVoice.exe`（或 `release\BookVoice.exe`），点“打开”选文件；也可以把文件直接拖进窗口。
+- 也可以在命令行带文件：`BookVoice.exe "D:\books\某本书.pdf"`。
+- 最近阅读会显示在欢迎页；关闭时自动保存当前章节，下次打开同一本书恢复到原处。
+
+### 鼠标与菜单
+
+- **单击目录项**：跳到对应章节/段落。
+- **双击正文段落**：从该段第一句开始朗读。
+- **右键**：从这里开始朗读 / 暂停·继续 / 停止 / 复制本段文字 / 放大缩小字号。
+- **Ctrl + 鼠标滚轮**：调整字号。
+- 顶部工具栏：目录、打开、A−、A+、朗读·暂停·继续、停止、更多。
+- “更多”菜单：语音（列出系统 SAPI 语音，默认优先中文）、语速（很慢 / 慢 / 正常 / 快 / 很快）、正文字体（微软雅黑 / 宋体 / 等线 / 楷体）、全屏、使用说明、退出。
+
+### 窗口内快捷键
+
+| 按键 | 作用 |
+| --- | --- |
+| `空格` | 开始 / 暂停 / 继续朗读 |
+| `←` / `→` | 上一章 / 下一章 |
+| `↑` / `↓` | 向上 / 向下滚动 64 像素 |
+| `PgUp` / `PgDn` | 翻页 |
+| `Home` / `End` | 文首 / 文末 |
+| `Ctrl + Home` / `Ctrl + End` | 第一章 / 最后一章 |
+| `Tab` | 显示 / 隐藏目录侧栏 |
+| `Ctrl + O` | 打开文件 |
+| `Ctrl + +` / `Ctrl + -` | 放大 / 缩小字号（步长 2） |
+| `Ctrl + S` | 立即保存阅读进度 |
+| `F11` / `Esc` | 切换全屏 / 退出全屏 |
+| `F1` | 使用说明（关于） |
+
+## 配置文件
+
+配置保存在 `%APPDATA%\BookVoice\config.ini`（字号、字体、语音、语速、侧栏、窗口位置与大小、最近阅读列表、每本书的阅读位置）。
+
+- 设置环境变量 `BOOKVOICE_CONFIG_DIR=<目录>` 可改用别的配置目录（便携或自动化测试用）。
+- 设置 `BOOKVOICE_NO_SINGLE_INSTANCE=1` 可绕过单实例限制（自动化测试启动独立实例用）。
+
+如果 `Ctrl+Alt+Space` 已被别的程序占用（注册失败），状态栏会给出提示，窗口内的空格键仍然可用。
+
+## 自行编译
+
+需要 Visual Studio 2026（含“使用 C++ 的桌面开发”工作负载）和 CMake（VS 自带即可）：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config RelWithDebInfo
+```
+
+构建产物在 `build\RelWithDebInfo\BookVoice.exe`，同时会自动复制到 `dist\` 与 `release\`（连同 `pdfium.dll`）。
+
+## 回归测试
+
+在项目根目录执行：
+
+```bat
+test_reg.bat
+```
+
+依次完成：构建（RelWithDebInfo）→ 单元测试（70 项，覆盖 TXT 编码/分章、Markdown、EPUB（nav 与 NCX）、PDF 解析与分句）→ 界面自动化测试（64 项，用自定义查询消息驱动真实窗口，覆盖启动、四种格式、滚动、字号、侧栏、朗读状态机与全局热键消息、语音/语速/字体命令、位置记忆、最近阅读、单实例转发、真实大 PDF）。
+
+可选参数：`test_reg.bat -nobuild` 跳过构建；`test_reg.bat -quick` 跳过真实大 PDF 用例。
+
+## 发布
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\发布.ps1
+```
+
+构建 RelWithDebInfo，同步 `dist\BookVoice.exe` 和 `dist\pdfium.dll` 到 `D:\syn\tools\BookVoice\`。
+
+## 目录结构
+
+```text
+BookVoice/
+├─ src/                 源码
+│  ├─ main.cpp          入口：DPI 感知、COM、命令行参数、单实例与文件转发
+│  ├─ app.h/.cpp        主窗口：Direct2D 界面、输入、菜单、命令、TTS 状态机、全局热键
+│  ├─ document.h/.cpp   文档模型（章/块/目录/句子）与 TXT 解析、Markdown 入口
+│  ├─ md_parser.cpp     Markdown 解析
+│  ├─ html_parser.cpp   HTML/XHTML 解析（EPUB 正文用）
+│  ├─ epub_reader.cpp   EPUB 解析（容器、OPF、nav/NCX 目录、spine）
+│  ├─ pdf_reader.cpp    PDF 解析（pdfium 提取文字、书签目录、段落重排）
+│  ├─ layout.h/.cpp     单章排版（IDWriteTextLayout、命中测试、高亮矩形）
+│  ├─ tts.h/.cpp        SAPI 5 朗读封装
+│  ├─ config.h/.cpp     config.ini 读写（设置、最近阅读、阅读位置）
+│  └─ util.h/.cpp       UTF-8/GB18030 解码、字符串、实体解码等工具
+├─ test/                单元测试与界面自动化测试
+├─ samples/             各格式测试样本（含生成脚本 gen_samples.py）
+├─ 3rd/                 第三方库（pdfium、miniz）
+├─ docs/                设计文档与截图
+├─ build/               构建目录（不入库）
+├─ dist/ release/       运行程序目录（不入库，构建时生成）
+├─ CMakeLists.txt
+├─ test_reg.bat         回归测试入口
+└─ 发布.ps1             构建并发布
+```
+
+## 第三方库
+
+- **pdfium**（PDF 文字与书签提取）：`3rd/pdfium/`，许可见 `3rd/pdfium/LICENSE` 与 `3rd/pdfium/LICENSES/`。
+- **miniz**（EPUB 的 zip 解压）：`3rd/miniz/`，MIT 许可。
+
+更多实现细节见 [docs/设计文档.md](docs/设计文档.md)。

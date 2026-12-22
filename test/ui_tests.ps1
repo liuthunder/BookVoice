@@ -1,0 +1,368 @@
+﻿# BookVoice 界面自动化回归测试
+# 用法：powershell -NoProfile -ExecutionPolicy Bypass -File test\ui_tests.ps1 [-Exe <path>] [-Quick]
+#   默认测试 build\RelWithDebInfo\BookVoice.exe；-Quick 跳过真实大 PDF 用例。
+param(
+    [string]$Exe = '',
+    [switch]$Quick
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ui_lib.ps1')
+
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $Exe) { $Exe = Join-Path $root 'build\RelWithDebInfo\BookVoice.exe' }
+if (-not (Test-Path -LiteralPath $Exe)) {
+    Write-Host "找不到可执行文件：$Exe（请先构建）" -ForegroundColor Red
+    exit 2
+}
+$samples = Join-Path $root 'samples'
+$cfgRoot = Join-Path $root 'build\ui_test_cfg'
+$shotDir = Join-Path $root 'build\shots'
+
+# 清理上一次的测试配置目录：走 D:\00del 暂存（两层保护，不做永久删除）
+if (Test-Path -LiteralPath $cfgRoot) {
+    $del = Join-Path 'D:\00del' ('BookVoice_ui_test_{0:yyyyMMdd_HHmmss}' -f (Get-Date))
+    New-Item -ItemType Directory -Path (Split-Path -Parent $del) -Force | Out-Null
+    Move-Item -LiteralPath $cfgRoot -Destination $del -Force
+}
+New-Item -ItemType Directory -Path $cfgRoot -Force | Out-Null
+
+$script:passed = 0
+$script:failed = 0
+
+function Check {
+    param([bool]$Cond, [string]$Name, [string]$Detail = '')
+    if ($Cond) {
+        $script:passed++
+        Write-Host "  [PASS] $Name"
+    } else {
+        $script:failed++
+        Write-Host "  [FAIL] $Name  $Detail" -ForegroundColor Red
+    }
+}
+
+function Close-Bv {
+    param($Inst)
+    if ($null -eq $Inst) { return }
+    if ($Inst.Hwnd -ne [IntPtr]::Zero) {
+        Stop-BvInstance -Hwnd $Inst.Hwnd -Proc $Inst.Proc
+    } elseif ($Inst.Proc -and -not $Inst.Proc.HasExited) {
+        try { $Inst.Proc.Kill() } catch {}
+    }
+}
+
+function Wait-State {
+    param([IntPtr]$Hwnd, [scriptblock]$Pred, [int]$TimeoutMs = 3000)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $st = Get-BvState $Hwnd
+        if (& $Pred $st) { return $st }
+        if ($sw.ElapsedMilliseconds -ge $TimeoutMs) { return $st }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+function Read-Cfg {
+    param([string]$Dir, [string]$Key)
+    $p = Join-Path $Dir 'config.ini'
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    $line = Get-Content -LiteralPath $p -Encoding UTF8 | Where-Object { $_ -like "$Key=*" } | Select-Object -First 1
+    if ($null -eq $line) { return $null }
+    return $line.Substring($Key.Length + 1)
+}
+
+function Open-File {
+    param([string]$CfgDir, [string]$File, [int]$TimeoutMs = 20000)
+    $inst = Start-BvInstance -Exe $Exe -ConfigDir $CfgDir -File $File
+    if ($inst.Hwnd -eq [IntPtr]::Zero) { return $inst }
+    [void](Wait-BvLoaded -Hwnd $inst.Hwnd -TimeoutMs $TimeoutMs)
+    return $inst
+}
+
+$WM_COMMAND = 0x0111
+$VK_SPACE = 0x20
+$VK_RIGHT = 0x27
+$VK_LEFT = 0x25
+$VK_HOME = 0x24
+$VK_END = 0x23
+$VK_NEXT = 0x22
+$VK_PRIOR = 0x21
+$VK_TAB = 0x09
+
+# ---------------------------------------------------------------------------
+Write-Host "[1] 启动与欢迎页"
+$cfgA = Join-Path $cfgRoot 'A'
+$inst = Start-BvInstance -Exe $Exe -ConfigDir $cfgA
+try {
+    $st = Get-BvState $inst.Hwnd
+    Check ($null -ne $inst.Proc -and -not $inst.Proc.HasExited) '进程启动后保持运行'
+    Check ($st.HotkeyOk -eq 3) '两个全局热键都注册成功（HotkeyOk=3）' "HotkeyOk=$($st.HotkeyOk)"
+    Check ($st.Loaded -eq 0) '未打开文件时显示欢迎页（Loaded=0）' "Loaded=$($st.Loaded)"
+    Check ($st.FontSize -eq 20) '默认字号 20' "FontSize=$($st.FontSize)"
+    Check ($st.Sidebar -eq 1) '默认显示目录侧栏' "Sidebar=$($st.Sidebar)"
+} finally {
+    Close-Bv $inst
+}
+Check ($inst.Proc.HasExited) '关闭窗口后进程退出' "exit=$($inst.Proc.HasExited)"
+
+# ---------------------------------------------------------------------------
+Write-Host "[2] 打开四种格式"
+$formats = @(
+    @{ File = 'sample.txt';  Ch = 4; Utt = 9;  Name = 'TXT' },
+    @{ File = 'sample.md';   Ch = 1; Utt = 18; Name = 'Markdown' },
+    @{ File = 'sample.epub'; Ch = 3; Utt = 16; Name = 'EPUB' },
+    @{ File = 'sample.pdf';  Ch = 2; Utt = 12; Name = 'PDF' }
+)
+foreach ($f in $formats) {
+    $cfg = Join-Path $cfgRoot ('B_' + $f.Name)
+    $inst = Open-File -CfgDir $cfg -File (Join-Path $samples $f.File)
+    try {
+        $st = Get-BvState $inst.Hwnd
+        Check ($st.Loaded -eq 1) "$($f.Name) 打开成功" "Loaded=$($st.Loaded)"
+        Check ($st.ChapterCount -eq $f.Ch) "$($f.Name) 章节数 = $($f.Ch)" "ChapterCount=$($st.ChapterCount)"
+        Check ($st.UtteranceCount -eq $f.Utt) "$($f.Name) 朗读句数 = $($f.Utt)" "UtteranceCount=$($st.UtteranceCount)"
+        Check ($st.TtsState -eq 0) "$($f.Name) 打开后处于空闲状态" "TtsState=$($st.TtsState)"
+    } finally {
+        Close-Bv $inst
+    }
+}
+
+# ---------------------------------------------------------------------------
+Write-Host "[3] 浏览、滚动、字号、目录侧栏"
+$cfgC = Join-Path $cfgRoot 'C'
+$inst = Open-File -CfgDir $cfgC -File (Join-Path $samples 'sample.md')
+$h = $inst.Hwnd
+try {
+    Send-BvKey -Hwnd $h -Vk $VK_NEXT
+    Start-Sleep -Milliseconds 150
+    $s1 = Get-BvState $h
+    Check ($s1.Scroll -gt 0) 'PgDn 向下滚动' "Scroll=$($s1.Scroll)"
+    Send-BvKey -Hwnd $h -Vk $VK_PRIOR
+    Start-Sleep -Milliseconds 150
+    $s2 = Get-BvState $h
+    Check ($s2.Scroll -lt $s1.Scroll) 'PgUp 向上滚动' "Scroll=$($s2.Scroll) -> $($s1.Scroll)"
+    Send-BvKey -Hwnd $h -Vk $VK_END
+    Start-Sleep -Milliseconds 150
+    $s3 = Get-BvState $h
+    Check ($s3.Percent -eq 100) 'End 跳到文末（Percent=100）' "Percent=$($s3.Percent)"
+    Send-BvKey -Hwnd $h -Vk $VK_HOME
+    Start-Sleep -Milliseconds 150
+    $s4 = Get-BvState $h
+    Check ($s4.Scroll -eq 0) 'Home 回到顶部' "Scroll=$($s4.Scroll)"
+
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 1004)
+    $s5 = Get-BvState $h
+    Check ($s5.FontSize -eq 22) 'A+ 按钮命令放大字号到 22' "FontSize=$($s5.FontSize)"
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 1003)
+    $s6 = Get-BvState $h
+    Check ($s6.FontSize -eq 20) 'A- 按钮命令缩小字号回 20' "FontSize=$($s6.FontSize)"
+
+    Send-BvKey -Hwnd $h -Vk $VK_TAB
+    $s7 = Get-BvState $h
+    Check ($s7.Sidebar -eq 0) 'Tab 隐藏目录侧栏' "Sidebar=$($s7.Sidebar)"
+    Send-BvKey -Hwnd $h -Vk $VK_TAB
+    $s8 = Get-BvState $h
+    Check ($s8.Sidebar -eq 1) 'Tab 再次显示目录侧栏' "Sidebar=$($s8.Sidebar)"
+} finally {
+    Close-Bv $inst
+}
+
+# 章节导航（EPUB，3 章）
+$inst = Open-File -CfgDir $cfgC -File (Join-Path $samples 'sample.epub')
+$h = $inst.Hwnd
+try {
+    $st = Get-BvState $h
+    Check ($st.Chapter -eq 0) 'EPUB 打开停在第 1 章' "Chapter=$($st.Chapter)"
+    Send-BvKey -Hwnd $h -Vk $VK_RIGHT
+    $st = Wait-State $h { param($s) $s.Chapter -eq 1 }
+    Check ($st.Chapter -eq 1) 'RIGHT 切到下一章' "Chapter=$($st.Chapter)"
+    Send-BvKey -Hwnd $h -Vk $VK_RIGHT
+    $st = Wait-State $h { param($s) $s.Chapter -eq 2 }
+    Check ($st.Chapter -eq 2) 'RIGHT 再切一章' "Chapter=$($st.Chapter)"
+    Send-BvKey -Hwnd $h -Vk $VK_LEFT
+    $st = Wait-State $h { param($s) $s.Chapter -eq 1 }
+    Check ($st.Chapter -eq 1) 'LEFT 返回上一章' "Chapter=$($st.Chapter)"
+} finally {
+    Close-Bv $inst
+}
+
+# ---------------------------------------------------------------------------
+Write-Host "[4] 朗读状态机与全局热键"
+$cfgD = Join-Path $cfgRoot 'D'
+$inst = Open-File -CfgDir $cfgD -File (Join-Path $samples 'sample.txt')
+$h = $inst.Hwnd
+try {
+    $st = Get-BvState $h
+    Check ($st.TtsState -eq 0 -and $st.Utterance -eq -1) '初始空闲、无当前句' "tts=$($st.TtsState) utt=$($st.Utterance)"
+
+    Send-BvHotkey -Hwnd $h -Id 1
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
+    Check ($st.TtsState -eq 1) '全局热键 1（Ctrl+Alt+Space）：开始朗读' "tts=$($st.TtsState)"
+    Check ($st.Utterance -ge 0) '朗读中当前句索引 >= 0' "utt=$($st.Utterance)"
+
+    Send-BvHotkey -Hwnd $h -Id 1
+    $st = Wait-State $h { param($s) $s.TtsState -eq 2 }
+    Check ($st.TtsState -eq 2) '再按一次：暂停朗读' "tts=$($st.TtsState)"
+
+    Send-BvHotkey -Hwnd $h -Id 1
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
+    Check ($st.TtsState -eq 1) '再按一次：继续朗读' "tts=$($st.TtsState)"
+
+    Send-BvHotkey -Hwnd $h -Id 2
+    $st = Wait-State $h { param($s) $s.TtsState -eq 0 -and $s.Utterance -eq -1 }
+    Check ($st.TtsState -eq 0 -and $st.Utterance -eq -1) '全局热键 2（Ctrl+Alt+S）：停止朗读' "tts=$($st.TtsState) utt=$($st.Utterance)"
+
+    # 窗口内快捷键：空格开始 / 暂停 / 继续，停止走热键 2
+    Send-BvKey -Hwnd $h -Vk $VK_SPACE
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
+    Check ($st.TtsState -eq 1) '空格键：开始朗读' "tts=$($st.TtsState)"
+    Send-BvKey -Hwnd $h -Vk $VK_SPACE
+    $st = Wait-State $h { param($s) $s.TtsState -eq 2 }
+    Check ($st.TtsState -eq 2) '空格键：暂停朗读' "tts=$($st.TtsState)"
+    Send-BvKey -Hwnd $h -Vk $VK_SPACE
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
+    Check ($st.TtsState -eq 1) '空格键：继续朗读' "tts=$($st.TtsState)"
+    Send-BvHotkey -Hwnd $h -Id 2
+    $st = Wait-State $h { param($s) $s.TtsState -eq 0 }
+    Check ($st.TtsState -eq 0) '停止后回到空闲' "tts=$($st.TtsState)"
+} finally {
+    Close-Bv $inst
+}
+
+# ---------------------------------------------------------------------------
+Write-Host "[5] 语音 / 语速 / 字体命令，双击正文起读"
+$cfgE = Join-Path $cfgRoot 'E'
+$inst = Open-File -CfgDir $cfgE -File (Join-Path $samples 'sample.md')
+$h = $inst.Hwnd
+try {
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2101)  # 语速：稍慢（-1）
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2201)  # 字体：宋体
+    [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2001)  # 语音：列表第 1 个
+
+    Send-BvClickDip -Hwnd $h -X 600 -Y 190 -DoubleClick
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
+    Check ($st.TtsState -eq 1) '双击正文段落开始朗读' "tts=$($st.TtsState)"
+    Check ($st.Utterance -ge 1) '从被双击的段落开始（不是从头）' "utt=$($st.Utterance)"
+    Send-BvHotkey -Hwnd $h -Id 2
+    $st = Wait-State $h { param($s) $s.TtsState -eq 0 }
+    Check ($st.TtsState -eq 0) '热键 2 停止' "tts=$($st.TtsState)"
+} finally {
+    Close-Bv $inst
+}
+Check ((Read-Cfg $cfgE 'rate') -eq '-1') '语速命令写入配置 rate=-1' "rate=$(Read-Cfg $cfgE 'rate')"
+Check ((Read-Cfg $cfgE 'fontFamily') -eq 'SimSun') '字体命令写入配置 fontFamily=SimSun' "fontFamily=$(Read-Cfg $cfgE 'fontFamily')"
+$vid = Read-Cfg $cfgE 'voiceTokenId'
+Check (-not [string]::IsNullOrEmpty($vid)) '语音命令写入配置 voiceTokenId' "voiceTokenId=$vid"
+Check ([int](Read-Cfg $cfgE 'count') -ge 1) '最近阅读列表已记录' "count=$(Read-Cfg $cfgE 'count')"
+
+# ---------------------------------------------------------------------------
+Write-Host "[6] 阅读位置记忆与最近阅读"
+$cfgF = Join-Path $cfgRoot 'F'
+$txt = Join-Path $samples 'sample.txt'
+$inst = Open-File -CfgDir $cfgF -File $txt
+$h = $inst.Hwnd
+try {
+    Send-BvKey -Hwnd $h -Vk $VK_RIGHT
+    $st = Wait-State $h { param($s) $s.Chapter -eq 1 }
+    Check ($st.Chapter -eq 1) '切到第 2 章' "Chapter=$($st.Chapter)"
+} finally {
+    Close-Bv $inst
+}
+$inst = Open-File -CfgDir $cfgF -File $txt
+$h = $inst.Hwnd
+try {
+    $st = Get-BvState $h
+    Check ($st.Chapter -eq 1) '重新打开同一文件恢复到第 2 章' "Chapter=$($st.Chapter)"
+    Check ($st.ChapterCount -eq 4) '章节数正常' "ChapterCount=$($st.ChapterCount)"
+} finally {
+    Close-Bv $inst
+}
+
+# 不带文件启动，点击欢迎页“最近阅读”第一项
+$inst = Start-BvInstance -Exe $Exe -ConfigDir $cfgF
+$h = $inst.Hwnd
+try {
+    Start-Sleep -Milliseconds 600
+    $st = Get-BvState $h
+    Check ($st.Loaded -eq 0) '欢迎页模式（Loaded=0）' "Loaded=$($st.Loaded)"
+    Send-BvClickDip -Hwnd $h -X 500 -Y 490
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt 5000) {
+        $st = Get-BvState $h
+        if ($st.Loaded -eq 1) { break }
+        Start-Sleep -Milliseconds 120
+    }
+    Check ($st.Loaded -eq 1 -and $st.ChapterCount -eq 4) '点击最近阅读卡片重新打开 sample.txt' "Loaded=$($st.Loaded) ChapterCount=$($st.ChapterCount)"
+    Check ($st.Chapter -eq 1) '经最近阅读打开后仍恢复第 2 章' "Chapter=$($st.Chapter)"
+} finally {
+    if ($script:failed -gt 0 -and (Test-Path -LiteralPath $shotDir)) {
+        [void](Save-BvShot -Hwnd $h -Path (Join-Path $shotDir 'ui_fail_recent.png'))
+    }
+    Close-Bv $inst
+}
+
+# ---------------------------------------------------------------------------
+Write-Host "[7] 单实例文件转发"
+$other = [BvWin]::FindWindowW('BookVoiceMainWindow', [NullString]::Value)
+if ($other -ne [IntPtr]::Zero) {
+    Write-Host '  [SKIP] 已有 BookVoice 实例在运行，跳过单实例互斥测试' -ForegroundColor Yellow
+} else {
+    $cfgG = Join-Path $cfgRoot 'G'
+    $env:BOOKVOICE_CONFIG_DIR = $cfgG
+    $env:BOOKVOICE_NO_SINGLE_INSTANCE = $null
+    $p1 = Start-Process -FilePath $Exe -ArgumentList ('"' + (Join-Path $samples 'sample.txt') + '"') -PassThru
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $h1 = [IntPtr]::Zero
+    while ($sw.ElapsedMilliseconds -lt 10000) {
+        $p1.Refresh()
+        if ($p1.MainWindowHandle -ne [IntPtr]::Zero) { $h1 = $p1.MainWindowHandle; break }
+        Start-Sleep -Milliseconds 100
+    }
+    [void](Wait-BvLoaded -Hwnd $h1 -TimeoutMs 8000)
+    $st1 = Get-BvState $h1
+    Check ($st1.ChapterCount -eq 4) '第一个实例打开 sample.txt' "ChapterCount=$($st1.ChapterCount)"
+    $p2 = Start-Process -FilePath $Exe -ArgumentList ('"' + (Join-Path $samples 'sample.epub') + '"') -PassThru
+    $sw.Restart()
+    while (-not $p2.HasExited -and $sw.ElapsedMilliseconds -lt 6000) { Start-Sleep -Milliseconds 100 }
+    Check $p2.HasExited '第二个实例自动退出（单实例）' "exited=$($p2.HasExited)"
+    $sw.Restart()
+    do {
+        $st2 = Get-BvState $h1
+        if ($st2.ChapterCount -eq 3) { break }
+        Start-Sleep -Milliseconds 150
+    } while ($sw.ElapsedMilliseconds -lt 6000)
+    Check ($st2.ChapterCount -eq 3 -and $st2.UtteranceCount -eq 16) '文件路径转发给已有窗口并打开 sample.epub' "ChapterCount=$($st2.ChapterCount) Utt=$($st2.UtteranceCount)"
+    $p1.Refresh()
+    Check ($p1.MainWindowTitle -like 'BookVoice -*') '窗口标题随打开的书籍更新' "title=$($p1.MainWindowTitle)"
+    Stop-BvInstance -Hwnd $h1 -Proc $p1
+    $env:BOOKVOICE_NO_SINGLE_INSTANCE = $null
+}
+
+# ---------------------------------------------------------------------------
+Write-Host "[8] 真实 PDF 大文件"
+$bigPdf = 'D:\syn\share\大模型\大模型基础+完整版.pdf'
+if ($Quick) {
+    Write-Host '  [SKIP] -Quick 模式跳过真实 PDF 用例' -ForegroundColor Yellow
+} elseif (-not (Test-Path -LiteralPath $bigPdf)) {
+    Write-Host "  [SKIP] 找不到测试文件：$bigPdf" -ForegroundColor Yellow
+} else {
+    $cfgH = Join-Path $cfgRoot 'H'
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $inst = Open-File -CfgDir $cfgH -File $bigPdf -TimeoutMs 30000
+    $h = $inst.Hwnd
+    try {
+        $st = Get-BvState $h
+        Write-Host "  加载耗时 $([int]$sw.ElapsedMilliseconds) ms"
+        Check ($st.Loaded -eq 1) '大 PDF 打开成功' "Loaded=$($st.Loaded)"
+        Check ($st.ChapterCount -eq 290) '大 PDF 章节数 = 290（按书签/页拆分）' "ChapterCount=$($st.ChapterCount)"
+        Check ($st.UtteranceCount -gt 10000) '大 PDF 朗读句数 > 10000' "UtteranceCount=$($st.UtteranceCount)"
+    } finally {
+        Close-Bv $inst
+    }
+}
+
+# ---------------------------------------------------------------------------
+Write-Host ''
+Write-Host ("界面自动化回归结果：通过 {0} 项，失败 {1} 项" -f $script:passed, $script:failed) -ForegroundColor $(if ($script:failed -eq 0) { 'Green' } else { 'Red' })
+if ($script:failed -gt 0) { exit 1 }
+exit 0
