@@ -41,6 +41,10 @@ PDF（pdfium 提取文字后按正文重新排版；扫描页会提示“本页�
 
 ![朗读中](docs/media/tts_playing.png)
 
+“更多 → 正文字体”切换为宋体（另有微软雅黑、等线、楷体）：
+
+![宋体](docs/media/font_songti.png)
+
 ## 支持的格式
 
 | 格式 | 扩展名 | 说明 |
