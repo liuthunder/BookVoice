@@ -107,7 +107,6 @@ class MainWindow {
                        float contentW, float top);
   Microsoft::WRL::ComPtr<ID2D1Bitmap> GetImageBitmap(const Block& block, const std::wstring& cacheKey);
   void PaintWelcome();
-  void PaintStatusBar();
   void PaintScrollbar();
   void DrawTextInRect(const std::wstring& text, const D2D1_RECT_F& rect, IDWriteTextFormat* format,
                       ID2D1Brush* brush, D2D1_DRAW_TEXT_OPTIONS options = D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -246,8 +245,6 @@ class MainWindow {
 
   // UI 几何（DIP）
   float topBarH_ = 52.0f;
-  float statusH_ = 30.0f;
-  float progressH_ = 3.0f;
   float sidebarW_ = 276.0f;
   float contentAreaX_ = 0.0f;
   float contentAreaY_ = 0.0f;
@@ -273,10 +270,6 @@ class MainWindow {
   int ctxChapter_ = -1;
   int ctxBlock_ = -1;
   int ctxOffset_ = 0;
-
-  // 状态栏消息
-  std::wstring statusMessage_;
-  ULONGLONG statusUntil_ = 0;
 
   // 全屏
   bool fullscreen_ = false;

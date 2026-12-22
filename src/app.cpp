@@ -24,7 +24,6 @@ namespace {
 
 constexpr UINT kMsgOpenPending = WM_APP + 1;
 constexpr UINT_PTR kTimerTtsPoll = 1;
-constexpr UINT_PTR kTimerStatus = 2;
 constexpr int kHotkeyToggle = 1;
 constexpr int kHotkeyStop = 2;
 
@@ -376,13 +375,6 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 PollUtterance();
                 return 0;
             }
-            if (wParam == kTimerStatus) {
-                KillTimer(hwnd_, kTimerStatus);
-                statusMessage_.clear();
-                statusUntil_ = 0;
-                InvalidateRect(hwnd_, nullptr, FALSE);
-                return 0;
-            }
             return 0;
         }
         case WM_COMMAND: {
@@ -440,7 +432,6 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 hotkeyStopOk_ = false;
             }
             KillTimer(hwnd_, kTimerTtsPoll);
-            KillTimer(hwnd_, kTimerStatus);
             if (iconBig_ != nullptr) {
                 DestroyIcon(iconBig_);
                 iconBig_ = nullptr;
@@ -827,12 +818,10 @@ void MainWindow::UpdateLayout() {
     clientW_ = std::max(1.0f, clientW_);
     clientH_ = std::max(1.0f, clientH_);
     topBarH_ = 52.0f;
-    statusH_ = 30.0f;
-    progressH_ = 3.0f;
     sidebarW_ = 276.0f;
     contentAreaX_ = (hasDoc_ && config_.sidebarVisible) ? sidebarW_ : 0.0f;
     contentAreaY_ = topBarH_;
-    contentBottom_ = std::max(topBarH_ + 40.0f, clientH_ - statusH_ - progressH_);
+    contentBottom_ = clientH_;
     contentAreaW_ = std::max(100.0f, clientW_ - contentAreaX_);
     contentAreaH_ = std::max(40.0f, contentBottom_ - contentAreaY_);
     BuildButtons();
@@ -917,7 +906,7 @@ void MainWindow::UpdateWelcomeLayout() {
     y += 58.0f + 38.0f;  // 标题 + 副标题 + 间距（副标题占 titleTop+58..88）
     welcomeOpenRect_ = D2D1::RectF(cx - 128.0f, y, cx + 128.0f, y + 46.0f);
     y += 46.0f + 30.0f;
-    const float bottomLimit = clientH_ - statusH_ - progressH_ - 80.0f;
+    const float bottomLimit = clientH_ - 80.0f;
     if (shownRecent > 0) {
         y += 30.0f;  // 小标题
         for (int i = 0; i < shownRecent; ++i) {
@@ -1144,7 +1133,6 @@ void MainWindow::Paint() {
     } else {
         PaintWelcome();
     }
-    PaintStatusBar();
     if (hasDoc_) {
         PaintScrollbar();
     }
@@ -1159,7 +1147,7 @@ void MainWindow::PaintTopBar() {
     rt_->FillRectangle(D2D1::RectF(0, 0, clientW_, topBarH_), brushSurface_.Get());
     rt_->FillRectangle(D2D1::RectF(0, topBarH_ - 1.0f, clientW_, topBarH_), brushBorder_.Get());
 
-    // 工具栏只放按钮，不再显示文件标题（书名显示在窗口标题栏和状态栏）
+    // 工具栏只放按钮，不再显示文件标题（书名显示在窗口标题栏）
     for (const auto& b : buttons_) {
         const bool hovered = (hoverButtonId_ == b.id);
         const bool pressed = (pressedButtonId_ == b.id);
@@ -1364,48 +1352,11 @@ void MainWindow::PaintWelcome() {
     }
 
     // 底部提示
-    const float hint1 = clientH_ - statusH_ - progressH_ - 66.0f;
+    const float hint1 = clientH_ - 66.0f;
     DrawTextInRect(L"全局热键：Ctrl+Alt+Z 开始 / 暂停 / 继续朗读 · Ctrl+Alt+S 停止朗读",
                    D2D1::RectF(20.0f, hint1, clientW_ - 20.0f, hint1 + 24.0f), fmtHint_.Get(), brushMuted_.Get());
     DrawTextInRect(L"也可以把 PDF / EPUB / TXT / MD 文件直接拖进窗口", D2D1::RectF(20.0f, hint1 + 22.0f, clientW_ - 20.0f, hint1 + 46.0f),
                    fmtHint_.Get(), brushMuted_.Get());
-}
-
-void MainWindow::PaintStatusBar() {
-    const float y = clientH_ - statusH_;
-    const float progY = y - progressH_;
-    if (hasDoc_) {
-        rt_->FillRectangle(D2D1::RectF(0, progY, clientW_, y), brushBorder_.Get());
-        const float pct = CurrentPercent() / 100.0f;
-        if (pct > 0.0f) {
-            rt_->FillRectangle(D2D1::RectF(0, progY, clientW_ * pct, y), brushAccent_.Get());
-        }
-    }
-    rt_->FillRectangle(D2D1::RectF(0, y, clientW_, clientH_), brushSurface_.Get());
-    rt_->FillRectangle(D2D1::RectF(0, y, clientW_, y + 1.0f), brushBorder_.Get());
-
-    std::wstring left;
-    if (!statusMessage_.empty() && GetTickCount64() < statusUntil_) {
-        left = statusMessage_;
-    } else if (hasDoc_ && !doc_.chapters.empty()) {
-        left = doc_.chapters[static_cast<size_t>(std::clamp(chapter_, 0, static_cast<int>(doc_.chapters.size()) - 1))].title;
-    } else {
-        left = L"就绪";
-    }
-    DrawTextInRect(left, D2D1::RectF(18.0f, y + 1.0f, clientW_ * 0.62f, clientH_), fmtSmall_.Get(), brushMuted_.Get());
-
-    if (hasDoc_) {
-        const int pct = CurrentPercent();
-        std::wstring right = L"第 " + std::to_wstring(chapter_ + 1) + L"/" + std::to_wstring(doc_.chapters.size()) +
-                             L" 章 · " + std::to_wstring(pct) + L"%";
-        if (ttsState_ == TtsState::Playing) {
-            right += L" · 朗读中";
-        } else if (ttsState_ == TtsState::Paused) {
-            right += L" · 已暂停";
-        }
-        DrawTextInRect(right, D2D1::RectF(clientW_ * 0.50f, y + 1.0f, clientW_ - 18.0f, clientH_), fmtSmallRight_.Get(),
-                       brushMuted_.Get());
-    }
 }
 
 void MainWindow::PaintScrollbar() {
@@ -1423,16 +1374,9 @@ void MainWindow::PaintScrollbar() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::SetStatus(const std::wstring& message, UINT durationMs) {
-    statusMessage_ = message;
-    statusUntil_ = GetTickCount64() + durationMs;
-    if (hwnd_ != nullptr) {
-        if (durationMs > 0) {
-            SetTimer(hwnd_, kTimerStatus, durationMs, nullptr);
-        } else {
-            KillTimer(hwnd_, kTimerStatus);
-        }
-        InvalidateRect(hwnd_, nullptr, FALSE);
-    }
+    // 底部状态栏已移除：保留空实现，避免各处调用点改动。
+    (void)message;
+    (void)durationMs;
 }
 
 void MainWindow::UpdateWindowTitle() {
