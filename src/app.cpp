@@ -897,7 +897,7 @@ void MainWindow::BuildButtons() {
     };
 
     // 右侧按钮从右往左排布（“更多”已取消；“默认程序”“退出”按钮已去掉，分别走命令行与系统关闭）：
-    //   A−  A+  边距▾  字体▾  语音▾  语速▾  ▶朗读  ■停止  全屏  说明
+    //   A−  A+  边距▾  字体▾  语音▾  语速▾  ▶朗读  ■停止  全屏  帮助
     float rx = clientW_ - right;
     float rightStart = rx;
     auto addRight = [&](int id, const std::wstring& label, float w, bool accent) {
@@ -906,7 +906,7 @@ void MainWindow::BuildButtons() {
         rightStart = rx;
         rx -= gap;
     };
-    addRight(kCmdAbout, L"说明", 48.0f, false);
+    addRight(kCmdAbout, L"帮助", 48.0f, false);
     addRight(kCmdFullscreen, L"全屏", 48.0f, false);
     if (hasDoc_) {
         addRight(kCmdStopTts, L"■ 停止", 62.0f, false);
@@ -2163,7 +2163,7 @@ void MainWindow::ShowButtonMenu(int buttonId) {
         }
     } else {
         DestroyMenu(menu);
-        return;  // 其他命令不弹菜单（说明/全屏等直接上工具栏，默认程序与退出不再放按钮）
+        return;  // 其他命令不弹菜单（帮助/全屏等直接上工具栏，默认程序与退出不再放按钮）
     }
 
     // 菜单锚点：对应工具栏按钮的左下角
@@ -2248,7 +2248,7 @@ void MainWindow::ShowAboutDialog() {
     text += hotkeyStopOk_ ? L"Ctrl+Alt+S 已注册" : L"Ctrl+Alt+S 注册失败（可能被占用）";
     text += L"；媒体键钩子";
     text += mediaKeyHookOk_ ? L"已安装" : L"安装失败";
-    MessageBoxW(hwnd_, text.c_str(), L"BookVoice - 使用说明", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(hwnd_, text.c_str(), L"BookVoice - 帮助", MB_OK | MB_ICONINFORMATION);
 }
 
 void MainWindow::HandleMediaPlayPause() {
