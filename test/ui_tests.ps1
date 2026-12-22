@@ -301,14 +301,59 @@ try {
     Close-Bv $inst
 }
 
-# 不带文件启动，点击欢迎页“最近阅读”第一项
+# 不带文件启动：默认自动打开上一次阅读的文件（cfgF 最近阅读第一条为 sample.txt），并恢复上次位置
 $inst = Start-BvInstance -Exe $Exe -ConfigDir $cfgF
 $h = $inst.Hwnd
 try {
-    Start-Sleep -Milliseconds 600
+    if ($h -ne [IntPtr]::Zero) { [void](Wait-BvLoaded -Hwnd $h -TimeoutMs 8000) }
+    Start-Sleep -Milliseconds 300
     $st = Get-BvState $h
-    Check ($st.Loaded -eq 0) '欢迎页模式（Loaded=0）' "Loaded=$($st.Loaded)"
-    Send-BvClickDip -Hwnd $h -X 500 -Y 490
+    Check ($st.Loaded -eq 1 -and $st.ChapterCount -eq 4) '不带文件启动自动打开上一次文件 sample.txt' "Loaded=$($st.Loaded) ChapterCount=$($st.ChapterCount)"
+    Check ($st.Chapter -eq 1) '自动打开后恢复上次阅读位置（第 2 章）' "Chapter=$($st.Chapter)"
+} finally {
+    Close-Bv $inst
+}
+
+# 上一次文件已不存在时回退欢迎页；点击欢迎页“最近阅读”第二项（sample.txt）重新打开
+$cfgH = Join-Path $cfgRoot 'H'
+New-Item -ItemType Directory -Path $cfgH -Force | Out-Null
+$missing = Join-Path $samples 'no_such_book.epub'
+$recentTxt = Join-Path $samples 'sample.txt'
+$seedIni = @"
+[general]
+fontSize=20
+fontFamily=Microsoft YaHei
+rate=0
+sidebar=1
+marginX=72
+winX=60
+winY=40
+winW=1180
+winH=820
+
+[recent]
+count=2
+0.path=$missing
+0.title=no_such_book
+0.percent=0
+1.path=$recentTxt
+1.title=sample
+1.percent=25
+
+[positions]
+count=1
+0.path=$recentTxt
+0.chapter=1
+0.block=0
+"@
+[IO.File]::WriteAllText((Join-Path $cfgH 'config.ini'), $seedIni, (New-Object System.Text.UTF8Encoding $false))
+$inst = Start-BvInstance -Exe $Exe -ConfigDir $cfgH
+$h = $inst.Hwnd
+try {
+    Start-Sleep -Milliseconds 700
+    $st = Get-BvState $h
+    Check ($st.Loaded -eq 0) '上一次文件不存在时回退欢迎页（Loaded=0）' "Loaded=$($st.Loaded)"
+    Send-BvClickDip -Hwnd $h -X 500 -Y 518
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     while ($sw.ElapsedMilliseconds -lt 5000) {
         $st = Get-BvState $h

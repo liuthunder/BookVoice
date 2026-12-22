@@ -186,6 +186,15 @@ bool MainWindow::Create(const std::wstring& initialFile) {
     if (!initialFile.empty()) {
         pendingOpenPath_ = initialFile;
         PostMessageW(hwnd_, kMsgOpenPending, 0, 0);
+    } else if (!config_.recent.empty() && !config_.recent.front().path.empty()) {
+        // 没有命令行文件时，默认打开上一次阅读的文件（最近阅读第一条）；
+        // 文件已不存在或首次启动（无最近记录）时停留在欢迎页。
+        const std::wstring& lastPath = config_.recent.front().path;
+        const DWORD attr = GetFileAttributesW(lastPath.c_str());
+        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            pendingOpenPath_ = lastPath;
+            PostMessageW(hwnd_, kMsgOpenPending, 0, 0);
+        }
     }
     return true;
 }
