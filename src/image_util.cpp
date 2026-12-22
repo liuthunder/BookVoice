@@ -15,9 +15,11 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 IWICImagingFactory* WicFactory() {
-    static IWICImagingFactory* factory = nullptr;
-    static std::once_flag once;
-    std::call_once(once, []() {
+    // 每个线程使用独立的 WIC 工厂，避免多个线程共享 COM 对象。
+    thread_local IWICImagingFactory* factory = nullptr;
+    thread_local bool tried = false;
+    if (!tried) {
+        tried = true;
         // 控制台单元测试进程可能尚未初始化 COM；这里忽略失败（若已初始化会返回 RPC_E_CHANGED_MODE）。
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         IWICImagingFactory* created = nullptr;
@@ -25,7 +27,7 @@ IWICImagingFactory* WicFactory() {
                                        IID_PPV_ARGS(&created)))) {
             factory = created;
         }
-    });
+    }
     return factory;
 }
 
