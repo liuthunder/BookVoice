@@ -278,6 +278,23 @@ try {
     Send-BvHotkey -Hwnd $h -Id 2
     $st = Wait-State $h { param($s) $s.TtsState -eq 0 }
     Check ($st.TtsState -eq 0) '停止后回到空闲' "tts=$($st.TtsState)"
+
+    # 媒体播放/暂停键（全局低级键盘钩子）：开始 -> 暂停 -> 继续
+    Check ((Get-BvQuery -Hwnd $h -Name 'MediaKeyOk') -eq 1) '媒体播放/暂停键全局钩子已安装' "MediaKeyOk=$(Get-BvQuery -Hwnd $h -Name 'MediaKeyOk')"
+    Start-Sleep -Milliseconds 300
+    Send-BvMediaPlayPause -Hwnd $h
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
+    Check ($st.TtsState -eq 1) '媒体键：开始朗读' "tts=$($st.TtsState)"
+    Start-Sleep -Milliseconds 300
+    Send-BvMediaPlayPause -Hwnd $h
+    $st = Wait-State $h { param($s) $s.TtsState -eq 2 }
+    Check ($st.TtsState -eq 2) '媒体键：暂停朗读' "tts=$($st.TtsState)"
+    Start-Sleep -Milliseconds 300
+    Send-BvMediaPlayPause -Hwnd $h
+    $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
+    Check ($st.TtsState -eq 1) '媒体键：继续朗读' "tts=$($st.TtsState)"
+    Send-BvHotkey -Hwnd $h -Id 2
+    [void](Wait-State $h { param($s) $s.TtsState -eq 0 })
 } finally {
     Close-Bv $inst
 }

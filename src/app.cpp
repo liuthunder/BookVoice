@@ -23,9 +23,31 @@ namespace bv {
 namespace {
 
 constexpr UINT kMsgOpenPending = WM_APP + 1;
+constexpr UINT kMsgMediaPlayPause = WM_APP + 130;
 constexpr UINT_PTR kTimerTtsPoll = 1;
 constexpr int kHotkeyToggle = 1;
 constexpr int kHotkeyStop = 2;
+
+HHOOK g_mediaKeyHook = nullptr;
+HWND g_mediaKeyHwnd = nullptr;
+
+// 全局低级键盘钩子：捕获媒体播放/暂停键（VK_MEDIA_PLAY_PAUSE），
+// 这样即使窗口在后台，耳机/键盘上的播放暂停键也能控制朗读。
+LRESULT CALLBACK MediaKeyHookProc(int code, WPARAM wParam, LPARAM lParam) {
+    if (code == HC_ACTION && g_mediaKeyHwnd != nullptr) {
+        const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+        if (kb != nullptr && kb->vkCode == VK_MEDIA_PLAY_PAUSE) {
+            if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
+                PostMessageW(g_mediaKeyHwnd, kMsgMediaPlayPause, 0, 0);
+                return 1;
+            }
+            if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {
+                return 1;
+            }
+        }
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
 
 // 命令 ID（按钮 / 菜单复用）
 enum CommandId : int {
@@ -121,6 +143,11 @@ MainWindow::~MainWindow() {
     }
     if (hotkeyStopOk_) {
         UnregisterHotKey(hwnd_, kHotkeyStop);
+    }
+    if (g_mediaKeyHook != nullptr) {
+        UnhookWindowsHookEx(g_mediaKeyHook);
+        g_mediaKeyHook = nullptr;
+        g_mediaKeyHwnd = nullptr;
     }
 }
 
@@ -264,6 +291,12 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             CreateGraphicResources();
             hotkeyToggleOk_ = RegisterHotKey(hwnd_, kHotkeyToggle, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Z') != FALSE;
             hotkeyStopOk_ = RegisterHotKey(hwnd_, kHotkeyStop, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'S') != FALSE;
+            g_mediaKeyHwnd = hwnd_;
+            g_mediaKeyHook = SetWindowsHookExW(WH_KEYBOARD_LL, MediaKeyHookProc, nullptr, 0);
+            mediaKeyHookOk_ = g_mediaKeyHook != nullptr;
+            if (!mediaKeyHookOk_) {
+                g_mediaKeyHwnd = nullptr;
+            }
             DragAcceptFiles(hwnd_, TRUE);
             if (!hotkeyToggleOk_) {
                 SetStatus(L"提示：全局热键 Ctrl+Alt+Z 已被其他程序占用", 8000);
@@ -369,6 +402,14 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
+        case WM_APPCOMMAND: {
+            const int cmd = static_cast<int>(GET_APPCOMMAND_LPARAM(lParam) & 0x7FFF);
+            if (cmd == APPCOMMAND_MEDIA_PLAY_PAUSE) {
+                HandleMediaPlayPause();
+                return TRUE;
+            }
+            break;
+        }
         case WM_TIMER: {
             if (wParam == kTimerTtsPoll) {
                 PollUtterance();
@@ -430,6 +471,12 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 UnregisterHotKey(hwnd_, kHotkeyStop);
                 hotkeyStopOk_ = false;
             }
+            if (g_mediaKeyHook != nullptr) {
+                UnhookWindowsHookEx(g_mediaKeyHook);
+                g_mediaKeyHook = nullptr;
+                mediaKeyHookOk_ = false;
+            }
+            g_mediaKeyHwnd = nullptr;
             KillTimer(hwnd_, kTimerTtsPoll);
             if (iconBig_ != nullptr) {
                 DestroyIcon(iconBig_);
@@ -459,7 +506,11 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     }
-    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_IMAGE_CACHE) {
+    if (msg == kMsgMediaPlayPause) {
+        HandleMediaPlayPause();
+        return 0;
+    }
+    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_MEDIA_KEY_OK) {
         switch (msg) {
             case WM_BV_QUERY_LOADED:
                 return hasDoc_ ? 1 : 0;
@@ -483,6 +534,8 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return static_cast<LRESULT>(std::lround(scrollY_));
             case WM_BV_QUERY_HOTKEY_OK:
                 return (hotkeyToggleOk_ ? 1 : 0) | (hotkeyStopOk_ ? 2 : 0);
+            case WM_BV_QUERY_MEDIA_KEY_OK:
+                return mediaKeyHookOk_ ? 1 : 0;
             case WM_BV_QUERY_MARGIN_X:
                 return config_.marginX;
             case WM_BV_QUERY_CONTENT_LEFT: {
@@ -2177,6 +2230,9 @@ void MainWindow::ShowAboutDialog() {
     text += L"  Ctrl+Alt+Z（全局）      开始 / 暂停 / 继续朗读\r\n";
     text += L"  Ctrl+Alt+S（全局）      停止朗读\r\n";
     text += L"  Ctrl+O                  打开文件\r\n";
+    text += L"  Ctrl+Alt+Z               开始 / 暂停 / 继续朗读（全局）\r\n";
+    text += L"  Ctrl+Alt+S               停止朗读（全局）\r\n";
+    text += L"  媒体播放/暂停键          开始 / 暂停 / 继续朗读（全局）\r\n";
     text += L"  Space                   开始 / 暂停 / 继续朗读\r\n";
     text += L"  Tab                     显示 / 隐藏目录\r\n";
     text += L"  双击正文                从该处开始朗读\r\n";
@@ -2190,7 +2246,19 @@ void MainWindow::ShowAboutDialog() {
     text += hotkeyToggleOk_ ? L"Ctrl+Alt+Z 已注册" : L"Ctrl+Alt+Z 注册失败（可能被占用）";
     text += L"；";
     text += hotkeyStopOk_ ? L"Ctrl+Alt+S 已注册" : L"Ctrl+Alt+S 注册失败（可能被占用）";
+    text += L"；媒体键钩子";
+    text += mediaKeyHookOk_ ? L"已安装" : L"安装失败";
     MessageBoxW(hwnd_, text.c_str(), L"BookVoice - 使用说明", MB_OK | MB_ICONINFORMATION);
+}
+
+void MainWindow::HandleMediaPlayPause() {
+    // 键盘可能同时触发低级钩子与 WM_APPCOMMAND，短时间内去重。
+    const ULONGLONG now = GetTickCount64();
+    if (lastMediaToggleTick_ != 0 && now - lastMediaToggleTick_ < 250) {
+        return;
+    }
+    lastMediaToggleTick_ = now;
+    ToggleReading();
 }
 
 void MainWindow::ExecuteCommand(int id) {

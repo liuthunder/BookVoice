@@ -40,6 +40,7 @@ enum BvQueryMessage : UINT {
     WM_BV_QUERY_IMAGE_COUNT = WM_APP + 114,    // 当前章节图片块数量
     WM_BV_QUERY_IMAGE_LOADED = WM_APP + 115,   // 当前章节可显示（字节与尺寸有效）的图片数
     WM_BV_QUERY_IMAGE_CACHE = WM_APP + 116,    // 已解码并缓存的位图数量
+    WM_BV_QUERY_MEDIA_KEY_OK = WM_APP + 117,   // 1 = 媒体播放/暂停键全局钩子已安装
 };
 
 class MainWindow {
@@ -163,6 +164,7 @@ class MainWindow {
   void ChangeFontFamily(const std::wstring& family);
   void SetMarginX(int margin);
   void TogglePlaybackFromUi();
+  void HandleMediaPlayPause();
 
   // --- 输入 ---
   D2D1_POINT_2F ToDip(LPARAM lParam) const;
@@ -298,6 +300,8 @@ class MainWindow {
 
   bool hotkeyToggleOk_ = false;
   bool hotkeyStopOk_ = false;
+  bool mediaKeyHookOk_ = false;
+  ULONGLONG lastMediaToggleTick_ = 0;
 };
 
 }  // namespace bv

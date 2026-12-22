@@ -44,6 +44,7 @@ $script:Queries = @{
     ImageCount     = $script:WM_APP + 114
     ImageLoaded    = $script:WM_APP + 115
     ImageCache     = $script:WM_APP + 116
+    MediaKeyOk     = $script:WM_APP + 117
 }
 
 function Get-BvWindow {
@@ -158,6 +159,11 @@ function Send-BvClickDip {
 function Send-BvHotkey {
     param([IntPtr]$Hwnd, [int]$Id)
     [void](Send-BvMsg -Hwnd $Hwnd -Msg 0x0312 -W $Id)  # WM_HOTKEY
+}
+
+function Send-BvMediaPlayPause {
+    param([IntPtr]$Hwnd)
+    [void](Send-BvMsg -Hwnd $Hwnd -Msg ($script:WM_APP + 130))  # 媒体播放/暂停键
 }
 
 function Save-BvShot {
