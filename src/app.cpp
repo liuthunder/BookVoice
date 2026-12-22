@@ -36,7 +36,7 @@ enum CommandId : int {
     kCmdFontInc = 1004,
     kCmdToggleTts = 1005,
     kCmdStopTts = 1006,
-    kCmdMore = 1007,
+    kCmdMore = 1007,  // 旧版“更多”按钮（已移除，命令 ID 保留不用）
     kCmdPrevChapter = 1008,
     kCmdNextChapter = 1009,
     kCmdFullscreen = 1010,
@@ -45,7 +45,7 @@ enum CommandId : int {
     kCmdRateMenu = 1013,    // 工具栏“语速”下拉菜单
     kCmdVoiceMenu = 1014,   // 工具栏“语音”下拉菜单
     kCmdFontMenu = 1015,    // 工具栏“字体”下拉菜单
-    kCmdRegisterDefault = 1016,  // “更多 → 设为默认打开程序…”
+    kCmdRegisterDefault = 1016,  // 工具栏“默认程序”按钮（设为默认打开程序）
     kCmdReadFromHere = 1101,
     kCmdPauseResume = 1102,
     kCmdStopTts2 = 1103,
@@ -749,7 +749,7 @@ void MainWindow::UpdateLayout() {
 void MainWindow::BuildButtons() {
     buttons_.clear();
     const float btnH = 34.0f;
-    const float gap = 6.0f;
+    const float gap = 4.0f;
     const float y = (topBarH_ - btnH) * 0.5f;
     const float left = 14.0f;
     const float right = 14.0f;
@@ -760,8 +760,8 @@ void MainWindow::BuildButtons() {
         lx += w + gap;
     };
 
-    // 右侧按钮从右往左排布：
-    //   A−  A+  边距▾  字体▾  语音▾  语速▾  ▶朗读  ■停止  全屏  更多
+    // 右侧按钮从右往左排布（“更多”已取消，原菜单项全部直接上工具栏）：
+    //   A−  A+  边距▾  字体▾  语音▾  语速▾  ▶朗读  ■停止  全屏  说明  默认程序  退出
     float rx = clientW_ - right;
     float rightStart = rx;
     auto addRight = [&](int id, const std::wstring& label, float w, bool accent) {
@@ -770,33 +770,35 @@ void MainWindow::BuildButtons() {
         rightStart = rx;
         rx -= gap;
     };
-    addRight(kCmdMore, L"更多", 56.0f, false);
-    addRight(kCmdFullscreen, L"全屏", 56.0f, false);
+    addRight(kCmdExit, L"退出", 48.0f, false);
+    addRight(kCmdRegisterDefault, L"默认程序", 72.0f, false);
+    addRight(kCmdAbout, L"说明", 48.0f, false);
+    addRight(kCmdFullscreen, L"全屏", 48.0f, false);
     if (hasDoc_) {
-        addRight(kCmdStopTts, L"■ 停止", 68.0f, false);
+        addRight(kCmdStopTts, L"■ 停止", 62.0f, false);
         std::wstring ttsLabel = L"▶ 朗读";
         if (ttsState_ == TtsState::Playing) {
             ttsLabel = L"Ⅱ 暂停";
         } else if (ttsState_ == TtsState::Paused) {
             ttsLabel = L"▶ 继续";
         }
-        addRight(kCmdToggleTts, ttsLabel, 88.0f, true);
-        addRight(kCmdRateMenu, L"语速 ▾", 64.0f, false);
-        addRight(kCmdVoiceMenu, L"语音 ▾", 64.0f, false);
-        addRight(kCmdFontMenu, L"字体 ▾", 64.0f, false);
-        addRight(kCmdMarginMenu, L"边距 ▾", 64.0f, false);
-        addRight(kCmdFontInc, L"A+", 40.0f, false);
-        addRight(kCmdFontDec, L"A−", 40.0f, false);
+        addRight(kCmdToggleTts, ttsLabel, 82.0f, true);
+        addRight(kCmdRateMenu, L"语速 ▾", 60.0f, false);
+        addRight(kCmdVoiceMenu, L"语音 ▾", 60.0f, false);
+        addRight(kCmdFontMenu, L"字体 ▾", 60.0f, false);
+        addRight(kCmdMarginMenu, L"边距 ▾", 60.0f, false);
+        addRight(kCmdFontInc, L"A+", 36.0f, false);
+        addRight(kCmdFontDec, L"A−", 36.0f, false);
     }
 
     // 左侧：目录、打开；窗口足够宽时再追加“上一章 / 下一章”（窄窗口自动收起，避免与右侧按钮重叠）
     if (hasDoc_) {
-        addLeft(kCmdToggleSidebar, L"目录", 56.0f, false);
+        addLeft(kCmdToggleSidebar, L"目录", 48.0f, false);
     }
-    addLeft(kCmdOpen, L"打开", 56.0f, false);
-    if (hasDoc_ && rightStart - lx >= 60.0f * 2 + gap + 8.0f) {
-        addLeft(kCmdPrevChapter, L"上一章", 60.0f, false);
-        addLeft(kCmdNextChapter, L"下一章", 60.0f, false);
+    addLeft(kCmdOpen, L"打开", 48.0f, false);
+    if (hasDoc_ && rightStart - lx >= 56.0f * 2 + gap + 8.0f) {
+        addLeft(kCmdPrevChapter, L"上一章", 56.0f, false);
+        addLeft(kCmdNextChapter, L"下一章", 56.0f, false);
     }
 }
 
@@ -1929,11 +1931,8 @@ void MainWindow::ShowButtonMenu(int buttonId) {
             AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdMarginBase + i), label.c_str());
         }
     } else {
-        // “更多”：低频项
-        AppendMenuW(menu, MF_STRING, kCmdAbout, L"使用说明与快捷键\tF1");
-        AppendMenuW(menu, MF_STRING, kCmdRegisterDefault, L"设为默认打开程序…");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, kCmdExit, L"退出");
+        DestroyMenu(menu);
+        return;  // 其他命令不弹菜单（说明 / 默认程序 / 退出已直接上工具栏）
     }
 
     // 菜单锚点：对应工具栏按钮的左下角
@@ -2003,7 +2002,7 @@ void MainWindow::ShowAboutDialog() {
     text += L"  Space                   开始 / 暂停 / 继续朗读\r\n";
     text += L"  Tab                     显示 / 隐藏目录\r\n";
     text += L"  双击正文                从该处开始朗读\r\n";
-    text += L"  右键正文                更多朗读操作\r\n";
+    text += L"  右键正文                其他朗读操作\r\n";
     text += L"  ← / →                   上一章 / 下一章\r\n";
     text += L"  PgUp / PgDn、↑ / ↓      翻页与滚动\r\n";
     text += L"  Ctrl+滚轮、Ctrl + / -   调整字号\r\n";
@@ -2037,7 +2036,6 @@ void MainWindow::ExecuteCommand(int id) {
         case kCmdStopTts2:
             StopReading();
             return;
-        case kCmdMore:
         case kCmdMarginMenu:
         case kCmdRateMenu:
         case kCmdVoiceMenu:
