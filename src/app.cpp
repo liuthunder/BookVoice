@@ -1560,29 +1560,41 @@ void MainWindow::OpenFile(const std::wstring& path) {
     UpdateWindowTitle();
     UpdateLayout();
     EnsureLayout();
-    const ChapterLayout* restoredLayout = LayoutAt(chapter_);
-    if (restoredLayout && restoredLayout->IsValid() && chapter_ >= 0 && chapter_ < static_cast<int>(doc_.chapters.size())) {
-        float local = 0.0f;
-        if (restoreBlock > 0 && restoreBlock < restoredLayout->BlockCount()) {
-            local = std::max(0.0f, restoredLayout->BlockTop(restoreBlock) - 12.0f);
-        }
-        scrollY_ = ChapterTop(chapter_) + local;
+    bool usedSavedScroll = false;
+    const float maxScroll = MaxScroll();
+    if (restored && pos.scroll >= 0) {
+        // 优先按连续滚动偏移精确恢复（同一排版下与上次关闭时位置一致）
+        scrollY_ = std::clamp(static_cast<float>(pos.scroll), 0.0f, maxScroll);
+        ClampScroll();
+        usedSavedScroll = true;
     } else {
-        scrollY_ = 0.0f;
+        const ChapterLayout* restoredLayout = LayoutAt(chapter_);
+        if (restoredLayout && restoredLayout->IsValid() && chapter_ >= 0 &&
+            chapter_ < static_cast<int>(doc_.chapters.size())) {
+            float local = 0.0f;
+            if (restoreBlock > 0 && restoreBlock < restoredLayout->BlockCount()) {
+                local = std::max(0.0f, restoredLayout->BlockTop(restoreBlock) - 12.0f);
+            }
+            scrollY_ = ChapterTop(chapter_) + local;
+        } else {
+            scrollY_ = 0.0f;
+        }
+        ClampScroll();
     }
-    ClampScroll();
-    if (restored && chapter_ >= 0 && chapter_ < static_cast<int>(doc_.chapters.size())) {
-        chapter_ = pos.chapter;  // 内容短于视口时仍保留配置中记录的章节
+    if (restored && (!usedSavedScroll || MaxScroll() <= 0.0f) && chapter_ >= 0 &&
+        chapter_ < static_cast<int>(doc_.chapters.size())) {
+        chapter_ = pos.chapter;  // 内容短于视口时滚动无法表示章节，保留显式章节
     }
     ScrollTocToActive();
 
     const int pct = CurrentPercent();
     config_.AddRecent(doc_.path.empty() ? path : doc_.path, doc_.title, pct);
-    config_.SetPosition(doc_.path.empty() ? path : doc_.path, chapter_, TopBlockIndex());
+    config_.SetPosition(doc_.path.empty() ? path : doc_.path, chapter_, TopBlockIndex(),
+                        static_cast<int>(std::lround(std::max(0.0f, scrollY_))));
     config_.Save();
 
     std::wstring msg = L"已打开《" + doc_.title + L"》";
-    if (restored && (chapter_ > 0 || restoreBlock > 0)) {
+    if (restored && (chapter_ > 0 || restoreBlock > 0 || scrollY_ > 1.0f)) {
         msg += L"，已恢复上次阅读位置";
     }
     SetStatus(msg, 3500);
@@ -1614,7 +1626,8 @@ void MainWindow::SaveCurrentPosition() {
     if (key.empty()) {
         return;
     }
-    config_.SetPosition(key, chapter_, TopBlockIndex());
+    config_.SetPosition(key, chapter_, TopBlockIndex(),
+                        static_cast<int>(std::lround(std::max(0.0f, scrollY_))));
     config_.UpdateRecentPercent(key, CurrentPercent());
 }
 
@@ -1638,7 +1651,8 @@ void MainWindow::SwitchChapter(int chapter, int block, bool stopReading) {
     chapter_ = targetChapter;  // 章节切换/跳转时以目标章节为准（内容短于视口、滚动被夹到 0 时也正确）
     ScrollTocToActive();
     if (hasDoc_) {
-        config_.SetPosition(doc_.path, chapter_, TopBlockIndex());
+        config_.SetPosition(doc_.path, chapter_, TopBlockIndex(),
+                        static_cast<int>(std::lround(std::max(0.0f, scrollY_))));
     }
     InvalidateRect(hwnd_, nullptr, FALSE);
 }

@@ -137,6 +137,10 @@ void Config::Load() {
         SavedPosition p;
         p.chapter = std::max(0, ParseInt(get(L"positions", prefix + L"chapter", L"0"), 0));
         p.block = std::max(0, ParseInt(get(L"positions", prefix + L"block", L"0"), 0));
+        p.scroll = ParseInt(get(L"positions", prefix + L"scroll", L"-1"), -1);
+        if (p.scroll < 0) {
+            p.scroll = -1;
+        }
         p.valid = true;
         positions_.emplace_back(path, p);
     }
@@ -181,6 +185,9 @@ bool Config::Save() const {
         out += prefix + L"path=" + positions_[i].first + L"\r\n";
         out += prefix + L"chapter=" + std::to_wstring(positions_[i].second.chapter) + L"\r\n";
         out += prefix + L"block=" + std::to_wstring(positions_[i].second.block) + L"\r\n";
+        if (positions_[i].second.scroll >= 0) {
+            out += prefix + L"scroll=" + std::to_wstring(positions_[i].second.scroll) + L"\r\n";
+        }
     }
 
     const std::string utf8 = WideToUtf8(out);
@@ -234,11 +241,12 @@ SavedPosition Config::GetPosition(const std::wstring& path) const {
     return {};
 }
 
-void Config::SetPosition(const std::wstring& path, int chapter, int block) {
+void Config::SetPosition(const std::wstring& path, int chapter, int block, int scroll) {
     const std::wstring key = NormalizePathKey(path);
     SavedPosition p;
     p.chapter = std::max(0, chapter);
     p.block = std::max(0, block);
+    p.scroll = scroll >= 0 ? scroll : -1;
     p.valid = true;
     for (auto it = positions_.begin(); it != positions_.end(); ++it) {
         if (NormalizePathKey(it->first) == key) {

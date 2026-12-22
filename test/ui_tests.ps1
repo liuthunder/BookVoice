@@ -399,6 +399,35 @@ try {
     Close-Bv $inst
 }
 
+# 连续滚动后关闭再打开：自动打开上一次文件并精确回到上次滚动位置
+$cfgExact = Join-Path $cfgRoot 'F_exact'
+$inst = Open-File -CfgDir $cfgExact -File $longFile
+$h = $inst.Hwnd
+$before = $null
+try {
+    for ($i = 0; $i -lt 4; $i++) {
+        Send-BvKey -Hwnd $h -Vk $VK_NEXT
+        Start-Sleep -Milliseconds 120
+    }
+    Send-BvKey -Hwnd $h -Vk 0x28
+    Start-Sleep -Milliseconds 150
+    $before = Get-BvState $h
+} finally {
+    Close-Bv $inst
+}
+$inst = Start-BvInstance -Exe $Exe -ConfigDir $cfgExact
+$h = $inst.Hwnd
+try {
+    if ($h -ne [IntPtr]::Zero) { [void](Wait-BvLoaded -Hwnd $h -TimeoutMs 8000) }
+    Start-Sleep -Milliseconds 300
+    $after = Get-BvState $h
+    Check ($after.Loaded -eq 1 -and $after.ChapterCount -eq 20) '不带文件启动会自动打开上一次的长文本文件' "Loaded=$($after.Loaded) Ch=$($after.ChapterCount)"
+    Check ([Math]::Abs($after.Scroll - $before.Scroll) -le 1) '重新打开后精确恢复上次滚动位置（±1 DIP）' "before=$($before.Scroll) after=$($after.Scroll)"
+    Check ($after.Chapter -eq $before.Chapter) '重新打开后恢复到上次所在章节' "before=$($before.Chapter) after=$($after.Chapter)"
+} finally {
+    Close-Bv $inst
+}
+
 # ---------------------------------------------------------------------------
 Write-Host "[7] 单实例文件转发"
 $other = [BvWin]::FindWindowW('BookVoiceMainWindow', [NullString]::Value)

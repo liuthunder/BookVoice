@@ -17,6 +17,7 @@ struct RecentEntry {
 struct SavedPosition {
     int chapter = 0;
     int block = 0;
+    int scroll = -1;  // 全文连续滚动偏移（DIP，四舍五入）；-1 表示旧配置未记录
     bool valid = false;
 };
 
@@ -49,7 +50,7 @@ class Config {
 
   // [positions]
   SavedPosition GetPosition(const std::wstring& path) const;
-  void SetPosition(const std::wstring& path, int chapter, int block);
+  void SetPosition(const std::wstring& path, int chapter, int block, int scroll = -1);
 
  private:
   std::vector<std::pair<std::wstring, SavedPosition>> positions_;
