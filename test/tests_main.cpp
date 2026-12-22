@@ -6,6 +6,7 @@
 
 #include "document.h"
 #include "file_assoc.h"
+#include "image_util.h"
 #include "util.h"
 
 using namespace bv;
@@ -357,6 +358,176 @@ void TestFiles(const std::wstring& samplesDir) {
     }
 }
 
+void TestImages(const std::wstring& samplesDir) {
+    // 行内图片语法解析：图片独立成块，前后文本保留。
+    {
+        const std::wstring md = L"# 图\n\n文字前 ![示例图](demo.png) 文字后。\n\n![独立图](other.png \"标题\")\n";
+        Document doc;
+        std::wstring err;
+        ParseMarkdownText(md, doc, err);
+        int images = 0;
+        bool before = false, after = false, altOk = false;
+        for (const auto& ch : doc.chapters) {
+            for (const auto& b : ch.blocks) {
+                if (b.style == BlockStyle::Image) {
+                    ++images;
+                    if (b.imageAlt == L"示例图" && b.imageSrc == L"demo.png") altOk = true;
+                }
+                if (b.plain.find(L"文字前") != std::wstring::npos) before = true;
+                if (b.plain.find(L"文字后") != std::wstring::npos) after = true;
+            }
+        }
+        Check(images == 2, "md image blocks parsed: " + std::to_string(images));
+        Check(before && after, "md inline image keeps text before/after");
+        Check(altOk, "md image alt/src captured");
+    }
+
+    // PNG 编码/尺寸解码往返。
+    {
+        const int w = 8, h = 4;
+        std::vector<uint8_t> bgra(static_cast<size_t>(w) * h * 4);
+        for (int i = 0; i < w * h; ++i) {
+            bgra[i * 4 + 0] = 40;
+            bgra[i * 4 + 1] = 120;
+            bgra[i * 4 + 2] = 220;
+            bgra[i * 4 + 3] = 255;
+        }
+        std::vector<uint8_t> png;
+        Check(EncodeBgraToPng(bgra.data(), w, h, w * 4, png), "image util: encode BGRA to PNG");
+        int dw = 0, dh = 0;
+        Check(DecodeImageSize(png, dw, dh) && dw == w && dh == h, "image util: decode PNG size");
+    }
+
+    // Markdown 文件：本地图片加载、缺失/网络图片占位、不参与朗读。
+    {
+        const std::wstring p = samplesDir + L"\\sample_images.md";
+        if (FileExists(p)) {
+            Document doc;
+            std::wstring err;
+            const bool ok = ParseMarkdownFile(p, doc, err);
+            Check(ok, "md images parse: " + N(err));
+            if (ok && !doc.chapters.empty()) {
+                int totalImages = 0, loadedImages = 0, missingImages = 0;
+                bool localOk = false, remoteMissing = false;
+                for (const auto& ch : doc.chapters) {
+                    for (const auto& b : ch.blocks) {
+                        if (b.style != BlockStyle::Image) {
+                            continue;
+                        }
+                        ++totalImages;
+                        if (!b.imageBytes.empty() && b.imageWidth > 0 && b.imageHeight > 0) {
+                            ++loadedImages;
+                            if (b.imageWidth == 640 && b.imageHeight == 360 && b.imageKey.find(L"file:") == 0) {
+                                localOk = true;
+                            }
+                        } else {
+                            ++missingImages;
+                            if (b.imageSrc.find(L"https://") != std::wstring::npos) {
+                                remoteMissing = true;
+                            }
+                        }
+                    }
+                }
+                Check(totalImages >= 4, "md file image blocks: " + std::to_string(totalImages));
+                Check(localOk && loadedImages >= 2, "md local image loaded with 640x360: " + std::to_string(loadedImages));
+                Check(missingImages >= 2, "md missing/remote images kept as placeholders: " + std::to_string(missingImages));
+                Check(remoteMissing, "md remote image marked missing");
+                const auto utts = BuildUtterances(doc);
+                bool spokeAlt = false;
+                for (const auto& u : utts) {
+                    if (u.block >= 0 && u.block < static_cast<int>(doc.chapters[static_cast<size_t>(u.chapter)].blocks.size())) {
+                        const auto& b = doc.chapters[static_cast<size_t>(u.chapter)].blocks[static_cast<size_t>(u.block)];
+                        if (b.style == BlockStyle::Image) {
+                            spokeAlt = true;
+                        }
+                    }
+                }
+                Check(!spokeAlt, "images are skipped by TTS utterances");
+            }
+        } else {
+            printf("SKIP: md images sample not found: %s\n", N(p).c_str());
+        }
+    }
+
+    // EPUB：<img> 与 <svg><image> 内嵌图片。
+    {
+        const std::wstring p = samplesDir + L"\\sample_images.epub";
+        if (FileExists(p)) {
+            Document doc;
+            std::wstring err;
+            const bool ok = ParseEpubFile(p, doc, err);
+            Check(ok, "epub images parse: " + N(err));
+            if (ok && doc.chapters.size() >= 2) {
+                auto firstImage = [&](size_t c) -> const Block* {
+                    for (const auto& b : doc.chapters[c].blocks) {
+                        if (b.style == BlockStyle::Image) return &b;
+                    }
+                    return nullptr;
+                };
+                const Block* img0 = firstImage(0);
+                Check(img0 != nullptr && !img0->imageBytes.empty() && img0->imageWidth == 640 && img0->imageHeight == 360,
+                      "epub img loaded from zip");
+                Check(img0 != nullptr && img0->imageKey.find(L"epub:") == 0, "epub image key");
+                const Block* img1 = firstImage(1);
+                Check(img1 != nullptr && !img1->imageBytes.empty() && img1->imageWidth == 640,
+                      "epub svg <image> loaded from zip");
+            }
+        } else {
+            printf("SKIP: epub images sample not found: %s\n", N(p).c_str());
+        }
+    }
+
+    // PDF：嵌入图片按位置插入文字之间；无文字页面整页渲染为图片。
+    {
+        const std::wstring p = samplesDir + L"\\sample_images.pdf";
+        if (FileExists(p)) {
+            Document doc;
+            std::wstring err;
+            const bool ok = ParsePdfFile(p, doc, err);
+            Check(ok, "pdf images parse: " + N(err));
+            if (ok && !doc.chapters.empty()) {
+                int imageIdx = -1;
+                int beforeIdx = -1;
+                int afterIdx = -1;
+                const auto& blocks = doc.chapters[0].blocks;
+                for (int i = 0; i < static_cast<int>(blocks.size()); ++i) {
+                    const auto& b = blocks[static_cast<size_t>(i)];
+                    if (b.style == BlockStyle::Image && !b.imageBytes.empty() && b.imageWidth > 0) {
+                        imageIdx = i;
+                    }
+                    if (b.plain.find(L"第一页先有文字") != std::wstring::npos) beforeIdx = i;
+                    if (b.plain.find(L"图片下方的说明文字") != std::wstring::npos) afterIdx = i;
+                }
+                Check(imageIdx >= 0, "pdf embedded image extracted");
+                Check(beforeIdx >= 0 && beforeIdx < imageIdx && imageIdx < afterIdx,
+                      "pdf image inserted between surrounding text: " + std::to_string(beforeIdx) + "," +
+                          std::to_string(imageIdx) + "," + std::to_string(afterIdx));
+            }
+        } else {
+            printf("SKIP: pdf images sample not found: %s\n", N(p).c_str());
+        }
+        const std::wstring scan = samplesDir + L"\\sample_scan.pdf";
+        if (FileExists(scan)) {
+            Document doc;
+            std::wstring err;
+            const bool ok = ParsePdfFile(scan, doc, err);
+            Check(ok, "pdf scan parse: " + N(err));
+            if (ok && !doc.chapters.empty()) {
+                const Block* img = nullptr;
+                bool hasHint = false;
+                for (const auto& b : doc.chapters[0].blocks) {
+                    if (b.style == BlockStyle::Image && !b.imageBytes.empty()) img = &b;
+                    if (b.plain.find(L"没有可提取") != std::wstring::npos) hasHint = true;
+                }
+                Check(img != nullptr && img->imageWidth > 100 && img->imageHeight > 100, "pdf textless page rendered as image");
+                Check(!hasHint, "pdf textless page shows image instead of hint text");
+            }
+        } else {
+            printf("SKIP: pdf scan sample not found: %s\n", N(scan).c_str());
+        }
+    }
+}
+
 const RegEntry* FindEntry(const std::vector<RegEntry>& entries, const std::wstring& key, const std::wstring& name) {
     for (const auto& e : entries) {
         if (e.key == key && e.name == name) {
@@ -453,6 +624,7 @@ int wmain(int argc, wchar_t** argv) {
     TestHtml();
     TestUtterances();
     TestFiles(samplesDir);
+    TestImages(samplesDir);
     TestFileAssoc();
     printf("\nPassed: %d, Failed: %d\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

@@ -7,6 +7,7 @@
 #include "miniz.h"
 
 #include "document.h"
+#include "image_util.h"
 #include "util.h"
 
 namespace bv {
@@ -722,6 +723,30 @@ bool LoadEpubDocument(const std::wstring& path, Document& doc, std::wstring& err
         temp.path = item.path;
         std::wstring htmlTitle;
         ParseHtmlToBlocks(xhtml, temp.chapter, &temp.anchors, &htmlTitle);
+
+        // 解析本章引用的图片：相对当前 XHTML 所在目录定位到 zip 内条目并读取字节。
+        const std::string xhtmlDir = DirName(item.path);
+        for (auto& b : temp.chapter.blocks) {
+            if (b.style != BlockStyle::Image) {
+                continue;
+            }
+            const std::wstring rawW = Trim(b.imageSrc);
+            const std::wstring lower = ToLower(rawW);
+            if (rawW.empty() || StartsWith(lower, L"http://") || StartsWith(lower, L"https://") ||
+                StartsWith(lower, L"data:")) {
+                b.imageKey = L"missing:" + Utf8ToWide(item.path) + L"|" + rawW;
+                continue;
+            }
+            const std::string zipPath = ResolveHref(xhtmlDir, WideToUtf8(rawW), nullptr);
+            std::vector<uint8_t> bytes;
+            if (zip.Read(zipPath, bytes) && SetImageBlockBytes(b, std::move(bytes))) {
+                b.imageSrc = Utf8ToWide(zipPath);
+                b.imageKey = L"epub:" + ToLower(path) + L"|" + ToLower(Utf8ToWide(zipPath));
+            } else {
+                b.imageSrc = Utf8ToWide(zipPath);
+                b.imageKey = L"missing:epub:" + Utf8ToWide(item.path) + L"|" + Utf8ToWide(zipPath);
+            }
+        }
 
         // 找第一个标题块，供章节命名使用。
         for (const auto& b : temp.chapter.blocks) {

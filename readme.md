@@ -8,6 +8,7 @@ BookVoice 是一个 Windows 本地电子书阅读器（C++ / Win32 / Direct2D）
 
 - **四种格式**：PDF、EPUB、TXT、Markdown，拖文件到窗口或命令行直接打开。
 - **浏览**：目录侧栏、章节切换、滚动、自定义滚动条、进度条、全屏；字号、正文字体、左右留白可调；会自动记住上次读到哪一章。
+- **图片显示**：Markdown 中的本地图片（`![说明](路径)`，相对 md 所在目录或绝对路径）、EPUB 内嵌的 `<img>` / `<svg><image>` 图片、PDF 中的嵌入图片都会按正文宽度居中显示；没有文字的扫描 PDF 页会整页渲染成图片显示；图片缺失或无法加载时显示占位框与替代文字。
 - **朗读**：从当前段朗读，或双击正文任意段落从那里开始；当前朗读的句子在页面上用淡黄色高亮；在工具栏的“语音”“语速”下拉菜单里选择语音、调语速。
 - **全局热键**（任何程序在前台都有效）：
 
@@ -29,9 +30,13 @@ EPUB（目录带嵌套层级，正文按 XHTML 结构重排）：
 
 ![EPUB 阅读](docs/media/reading_epub.png)
 
-PDF（pdfium 提取文字后按正文重新排版；扫描页会提示“本页没有可提取的文字”）：
+PDF（pdfium 提取文字后按正文重新排版，嵌入图片按位置插入文中；没有文字的扫描页整页渲染为图片）：
 
 ![PDF 阅读](docs/media/reading_pdf.png)
+
+正文中的图片（按正文列宽等比缩放、居中显示，PDF / EPUB / Markdown 均支持）：
+
+![图片显示](docs/media/reading_images.png)
 
 真实 PDF 书籍（《大模型基础+完整版》，290 页，约 1.9 秒打开，目录按书签生成）：
 
@@ -50,9 +55,9 @@ PDF（pdfium 提取文字后按正文重新排版；扫描页会提示“本页�
 | 格式 | 扩展名 | 说明 |
 | --- | --- | --- |
 | 纯文本 | `.txt` | 自动识别 UTF-8 / UTF-16 / GB18030（GBK）；按“第X章”“序章”“楔子”等行自动分章，没有章节标题时整篇一章 |
-| Markdown | `.md` `.markdown` | 标题、段落、加粗/斜体/行内代码、引用、有序/无序列表（含嵌套）、围栏代码块、分隔线、表格（转成等宽对齐文本）；按一级标题分章，没有 H1 时按二级标题分章 |
-| EPUB | `.epub` | 支持 EPUB 2（NCX）与 EPUB 3（nav）目录，含嵌套锚点；正文按 XHTML 结构排版（标题/段落/引用/列表/代码/粗斜体） |
-| PDF | `.pdf` | 基于 pdfium 提取文字，按字号/行距/缩进合并段落并识别标题；有书签则按书签分章，没有则每页一章；纯扫描图片页会明确提示 |
+| Markdown | `.md` `.markdown` | 标题、段落、加粗/斜体/行内代码、引用、有序/无序列表（含嵌套）、围栏代码块、分隔线、表格（转成等宽对齐文本）、本地图片 `![说明](路径)`；按一级标题分章，没有 H1 时按二级标题分章 |
+| EPUB | `.epub` | 支持 EPUB 2（NCX）与 EPUB 3（nav）目录，含嵌套锚点；正文按 XHTML 结构排版（标题/段落/引用/列表/代码/粗斜体），内嵌 `<img>` 与 `<svg><image>` 图片直接显示 |
+| PDF | `.pdf` | 基于 pdfium 提取文字，按字号/行距/缩进合并段落并识别标题，提取嵌入图片按页面纵向位置插入正文；有书签则按书签分章，没有则每页一章；没有文字的扫描页整页渲染成图片显示 |
 
 ## 使用
 
@@ -138,7 +143,7 @@ cmake --build build --config RelWithDebInfo
 test_reg.bat
 ```
 
-依次完成：构建（RelWithDebInfo）→ 单元测试（78 项，覆盖 TXT 编码/分章、Markdown、EPUB（nav 与 NCX）、PDF 解析与分句、文件关联注册项生成）→ 界面自动化测试（76 项，用自定义查询消息驱动真实窗口，覆盖启动、四种格式、滚动、字号、左右留白、侧栏、朗读状态机与全局热键消息、语音/语速/字体命令、工具栏上一章/下一章命令、位置记忆、自动打开上一次文件、最近阅读、单实例转发、命令行 `--open`、真实大 PDF）。
+依次完成：构建（RelWithDebInfo）→ 单元测试（99 项，覆盖 TXT 编码/分章、Markdown、EPUB（nav 与 NCX）、PDF 解析与分句、图片解析与加载（MD 本地图片、EPUB 内嵌/SVG 图片、PDF 嵌入图片与扫描页整页渲染、PNG 编解码）、文件关联注册项生成）→ 界面自动化测试（92 项，用自定义查询消息驱动真实窗口，覆盖启动、四种格式、滚动、字号、左右留白、侧栏、朗读状态机与全局热键消息、语音/语速/字体命令、工具栏上一章/下一章命令、位置记忆、自动打开上一次文件、最近阅读、单实例转发、命令行 `--open`、真实大 PDF、四种格式的图片显示与位图缓存）。
 
 可选参数：`test_reg.bat -nobuild` 跳过构建；`test_reg.bat -quick` 跳过真实大 PDF 用例。
 
@@ -157,12 +162,13 @@ BookVoice/
 ├─ src/                 源码
 │  ├─ main.cpp          入口：DPI 感知、COM、命令行参数、单实例与文件转发
 │  ├─ app.h/.cpp        主窗口：Direct2D 界面、输入、菜单、命令、TTS 状态机、全局热键
-│  ├─ document.h/.cpp   文档模型（章/块/目录/句子）与 TXT 解析、Markdown 入口
+│  ├─ document.h/.cpp   文档模型（章/块/目录/句子）与 TXT 解析、Markdown 入口、图片块
 │  ├─ md_parser.cpp     Markdown 解析
 │  ├─ html_parser.cpp   HTML/XHTML 解析（EPUB 正文用）
 │  ├─ epub_reader.cpp   EPUB 解析（容器、OPF、nav/NCX 目录、spine）
-│  ├─ pdf_reader.cpp    PDF 解析（pdfium 提取文字、书签目录、段落重排）
-│  ├─ layout.h/.cpp     单章排版（IDWriteTextLayout、命中测试、高亮矩形）
+│  ├─ pdf_reader.cpp    PDF 解析（pdfium 提取文字、嵌入图片与扫描页渲染、书签目录、段落重排）
+│  ├─ image_util.h/.cpp 图片工具（WIC 解码尺寸、BGRA→PNG 编码）
+│  ├─ layout.h/.cpp     单章排版（IDWriteTextLayout、图片块尺寸、命中测试、高亮矩形）
 │  ├─ tts.h/.cpp        SAPI 5 朗读封装
 │  ├─ config.h/.cpp     config.ini 读写（设置、最近阅读、阅读位置）
 │  ├─ file_assoc.h/.cpp 文件关联注册（ProgID、打开方式候选、Capabilities、默认应用设置页）

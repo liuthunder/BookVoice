@@ -15,7 +15,8 @@ struct ReaderTheme {
     float bodySize = 20.0f;
     std::wstring fontFamily = L"Microsoft YaHei";
     std::wstring codeFamily = L"Consolas";
-    float marginX = 72.0f;  // 正文左右留白（DIP）：内容列左/右各留出的空白
+    float marginX = 72.0f;         // 正文左右留白（DIP）：内容列左/右各留出的空白
+    float maxImageHeight = 560.0f;  // 图片最大显示高度（DIP），超出按比例缩小
 };
 
 enum class BlockDecoration : uint8_t {
@@ -32,6 +33,9 @@ struct BlockLayout {
     float textOffsetY = 0.0f;   // 文本在块内的纵向内边距
     BlockDecoration decoration = BlockDecoration::None;
     Microsoft::WRL::ComPtr<IDWriteTextLayout> textLayout;
+    bool isImage = false;
+    float imageW = 0.0f;        // 图片显示宽高（DIP）；无法显示的图片用占位框宽高
+    float imageH = 0.0f;
 };
 
 // 单章排版结果：每个 Block 对应一个 IDWriteTextLayout，按 2D 坐标竖直排列。
@@ -75,6 +79,7 @@ class ChapterLayout {
   float bodySize_ = 20.0f;
   float viewWidth_ = 0.0f;
   float marginX_ = 0.0f;
+  float maxImageH_ = 0.0f;
   std::wstring fontFamily_;
   std::wstring codeFamily_;
   bool valid_ = false;

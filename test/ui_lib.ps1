@@ -41,6 +41,9 @@ $script:Queries = @{
     HotkeyOk       = $script:WM_APP + 111
     MarginX        = $script:WM_APP + 112
     ContentLeft    = $script:WM_APP + 113
+    ImageCount     = $script:WM_APP + 114
+    ImageLoaded    = $script:WM_APP + 115
+    ImageCache     = $script:WM_APP + 116
 }
 
 function Get-BvWindow {

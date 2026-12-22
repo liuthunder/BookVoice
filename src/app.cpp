@@ -469,7 +469,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     }
-    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_CONTENT_LEFT) {
+    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_IMAGE_CACHE) {
         switch (msg) {
             case WM_BV_QUERY_LOADED:
                 return hasDoc_ ? 1 : 0;
@@ -497,6 +497,32 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return config_.marginX;
             case WM_BV_QUERY_CONTENT_LEFT:
                 return (layout_ && layout_->IsValid()) ? static_cast<LRESULT>(std::lround(layout_->ContentLeft())) : -1;
+            case WM_BV_QUERY_IMAGE_COUNT: {
+                if (!hasDoc_ || chapter_ < 0 || chapter_ >= static_cast<int>(doc_.chapters.size())) {
+                    return 0;
+                }
+                int n = 0;
+                for (const auto& b : doc_.chapters[static_cast<size_t>(chapter_)].blocks) {
+                    if (b.style == BlockStyle::Image) {
+                        ++n;
+                    }
+                }
+                return n;
+            }
+            case WM_BV_QUERY_IMAGE_LOADED: {
+                if (!hasDoc_ || chapter_ < 0 || chapter_ >= static_cast<int>(doc_.chapters.size())) {
+                    return 0;
+                }
+                int n = 0;
+                for (const auto& b : doc_.chapters[static_cast<size_t>(chapter_)].blocks) {
+                    if (b.style == BlockStyle::Image && !b.imageBytes.empty() && b.imageWidth > 0 && b.imageHeight > 0) {
+                        ++n;
+                    }
+                }
+                return n;
+            }
+            case WM_BV_QUERY_IMAGE_CACHE:
+                return static_cast<LRESULT>(imageCache_.size());
             default:
                 break;
         }
@@ -677,9 +703,77 @@ void MainWindow::EnsureLogoBitmap() {
     rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, logoBitmap_.GetAddressOf());
 }
 
+ComPtr<ID2D1Bitmap> MainWindow::GetImageBitmap(const Block& block, const std::wstring& cacheKey) {
+    if (!rt_ || block.imageBytes.empty() || cacheKey.empty()) {
+        return nullptr;
+    }
+    auto it = imageCache_.find(cacheKey);
+    if (it != imageCache_.end()) {
+        return it->second;
+    }
+    ComPtr<IWICImagingFactory> wic;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) {
+        return nullptr;
+    }
+    ComPtr<IWICStream> stream;
+    if (FAILED(wic->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(block.imageBytes.data()),
+                                            static_cast<DWORD>(block.imageBytes.size())))) {
+        return nullptr;
+    }
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder))) {
+        return nullptr;
+    }
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, &frame))) {
+        return nullptr;
+    }
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(wic->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0f,
+                                     WICBitmapPaletteTypeCustom))) {
+        return nullptr;
+    }
+    ComPtr<ID2D1Bitmap> bmp;
+    if (FAILED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, bmp.GetAddressOf())) || !bmp) {
+        return nullptr;
+    }
+    imageCache_[cacheKey] = bmp;
+    return bmp;
+}
+
+void MainWindow::PaintImageBlock(const Block& block, const BlockLayout& bl, const std::wstring& cacheKey, float baseX,
+                                 float contentW, float top) {
+    if (!rt_) {
+        return;
+    }
+    const float x = baseX + std::max(0.0f, (contentW - bl.imageW) * 0.5f);
+    const D2D1_RECT_F rect = D2D1::RectF(x, top, x + bl.imageW, top + bl.imageH);
+    ComPtr<ID2D1Bitmap> bmp = GetImageBitmap(block, cacheKey);
+    if (bmp) {
+        rt_->DrawBitmap(bmp.Get(), rect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        return;
+    }
+    // 缺失/无法解码的图片：绘制占位框并显示替代文字或提示。
+    FillRoundRect(rect, 8.0f, brushCodeBg_.Get());
+    DrawRoundRect(rect, 8.0f, brushBorder_.Get());
+    std::wstring msg;
+    if (!block.imageAlt.empty()) {
+        msg = L"图片：" + block.imageAlt;
+    } else if (!block.imageSrc.empty()) {
+        msg = L"图片：" + block.imageSrc;
+    } else {
+        msg = L"图片无法显示";
+    }
+    DrawTextInRect(msg, D2D1::RectF(rect.left + 12.0f, rect.top, rect.right - 12.0f, rect.bottom), fmtSmallCenter_.Get(),
+                   brushMuted_.Get());
+}
+
 void MainWindow::DiscardRenderTarget() {
     rt_.Reset();
     logoBitmap_.Reset();
+    imageCache_.clear();
     brushBg_.Reset();
     brushSurface_.Reset();
     brushSidebar_.Reset();
@@ -895,6 +989,7 @@ void MainWindow::EnsureLayout() {
     theme.fontFamily = config_.fontFamily;
     theme.codeFamily = L"Consolas";
     theme.marginX = static_cast<float>(config_.marginX);
+    theme.maxImageHeight = std::clamp(contentAreaH_ * 0.78f, 200.0f, 720.0f);
     if (layoutChapter_ != chapter_ || !layout_->MatchesTheme(theme, contentAreaW_)) {
         layout_->Build(doc_.chapters[static_cast<size_t>(chapter_)], dwrite_.Get(), theme, contentAreaW_);
         layoutChapter_ = chapter_;
@@ -1178,6 +1273,15 @@ void MainWindow::PaintContent() {
             }
         }
 
+        if (bl != nullptr && bl->isImage) {
+            std::wstring key = block.imageKey;
+            if (key.empty()) {
+                key = doc_.path + L"|c" + std::to_wstring(chapter_) + L"|b" + std::to_wstring(i);
+            }
+            PaintImageBlock(block, *bl, key, baseX, contentW, top);
+            continue;
+        }
+
         if (bl != nullptr && bl->textLayout) {
             ID2D1Brush* textBrush = brushText_.Get();
             if (block.style == BlockStyle::Quote) {
@@ -1384,6 +1488,7 @@ void MainWindow::OpenFile(const std::wstring& path) {
 
     doc_ = std::move(newDoc);
     hasDoc_ = true;
+    imageCache_.clear();
     utterances_ = BuildUtterances(doc_);
     if (layout_) {
         layout_->Clear();

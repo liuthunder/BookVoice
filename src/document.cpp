@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cwctype>
 
+#include "image_util.h"
 #include "util.h"
 
 namespace bv {
@@ -117,6 +118,98 @@ bool IsChapterHeadingLine(const std::wstring& trimmed, std::wstring& title) {
     return false;
 }
 
+std::wstring PercentDecodeWide(const std::wstring& s) {
+    const std::string in = WideToUtf8(s);
+    std::string out;
+    out.reserve(in.size());
+    auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '%' && i + 2 < in.size()) {
+            const int hi = hex(in[i + 1]);
+            const int lo = hex(in[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(in[i]);
+    }
+    return Utf8ToWide(out);
+}
+
+bool IsAbsoluteOrUrlishPath(const std::wstring& p) {
+    if (p.size() >= 2 && ((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'a' && p[0] <= L'z')) && p[1] == L':') {
+        return true;
+    }
+    return (!p.empty() && (p[0] == L'\\' || p[0] == L'/'));
+}
+
+// 解析 Markdown 中的图片块：相对路径相对 md 文件所在目录，读取本地图片字节并获取尺寸。
+void ResolveMarkdownImages(Document& doc) {
+    const std::wstring docDir = DirectoryOf(doc.path);
+    for (auto& ch : doc.chapters) {
+        for (auto& block : ch.blocks) {
+            if (block.style != BlockStyle::Image) {
+                continue;
+            }
+            std::wstring raw = Trim(block.imageSrc);
+            const std::wstring lower = ToLower(raw);
+            if (raw.empty()) {
+                block.imageKey = L"missing:empty";
+                continue;
+            }
+            if (StartsWith(lower, L"http://") || StartsWith(lower, L"https://") || StartsWith(lower, L"data:")) {
+                block.imageKey = L"remote:" + raw;
+                continue;
+            }
+            std::wstring path = raw;
+            if (StartsWith(lower, L"file://")) {
+                path = raw.substr(7);
+                if (path.size() >= 3 && path[0] == L'/' && path[2] == L':') {
+                    path.erase(0, 1);
+                }
+            }
+            const size_t hash = path.find_first_of(L"#?");
+            if (hash != std::wstring::npos) {
+                path = path.substr(0, hash);
+            }
+            path = Trim(PercentDecodeWide(path));
+            for (auto& c : path) {
+                if (c == L'/') {
+                    c = L'\\';
+                }
+            }
+            if (!IsAbsoluteOrUrlishPath(path) && !docDir.empty()) {
+                if (!path.empty() && path[0] == L'\\') {
+                    path.erase(0, 1);
+                }
+                path = docDir + L"\\" + path;
+            }
+            block.imageSrc = path;
+            if (FileExists(path)) {
+                WIN32_FILE_ATTRIBUTE_DATA attr{};
+                bool sizeOk = true;
+                if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) {
+                    const uint64_t size = (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) | attr.nFileSizeLow;
+                    sizeOk = size <= kMaxImageBytes;
+                }
+                std::vector<uint8_t> bytes;
+                if (sizeOk && ReadFileBytes(path, bytes) && SetImageBlockBytes(block, std::move(bytes))) {
+                    block.imageKey = L"file:" + ToLower(path);
+                    continue;
+                }
+            }
+            block.imageKey = L"missing:" + path;
+        }
+    }
+}
+
 }  // namespace
 
 void AddTextBlock(Chapter& chapter, BlockStyle style, std::wstring text, int level) {
@@ -174,6 +267,33 @@ void AddRunsBlock(Chapter& chapter, BlockStyle style, std::vector<InlineRun> run
     block.plain = std::move(plain);
     block.level = level;
     chapter.blocks.push_back(std::move(block));
+}
+
+Block& AddImageBlock(Chapter& chapter, std::wstring src, std::wstring alt) {
+    Block block;
+    block.style = BlockStyle::Image;
+    block.imageSrc = std::move(src);
+    block.imageAlt = std::move(alt);
+    chapter.blocks.push_back(std::move(block));
+    return chapter.blocks.back();
+}
+
+bool SetImageBlockBytes(Block& block, std::vector<uint8_t> bytes) {
+    block.imageBytes.clear();
+    block.imageWidth = 0;
+    block.imageHeight = 0;
+    if (bytes.empty() || bytes.size() > kMaxImageBytes) {
+        return false;
+    }
+    int w = 0;
+    int h = 0;
+    if (!DecodeImageSize(bytes, w, h)) {
+        return false;
+    }
+    block.imageBytes = std::move(bytes);
+    block.imageWidth = w;
+    block.imageHeight = h;
+    return true;
 }
 
 void FinalizeDocument(Document& doc, bool rebuildToc) {
@@ -436,6 +556,7 @@ bool ParseMarkdownText(const std::wstring& text, Document& doc, std::wstring& er
     if (doc.chapters.empty()) {
         doc.chapters.push_back(Chapter{L"正文", {}, 0});
     }
+    ResolveMarkdownImages(doc);
     SplitOversizedChapters(doc);
     FinalizeDocument(doc, true);
     return true;
@@ -577,7 +698,7 @@ std::vector<Utterance> BuildUtterances(const Document& doc) {
         const Chapter& ch = doc.chapters[ci];
         for (int bi = 0; bi < static_cast<int>(ch.blocks.size()); ++bi) {
             const Block& block = ch.blocks[bi];
-            if (block.style == BlockStyle::Rule || block.style == BlockStyle::Code) {
+            if (block.style == BlockStyle::Rule || block.style == BlockStyle::Code || block.style == BlockStyle::Image) {
                 continue;
             }
             spans.clear();

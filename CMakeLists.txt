@@ -16,6 +16,7 @@ set(MINIZ_DIR "${CMAKE_SOURCE_DIR}/3rd/miniz")
 # ---------- 解析核心库 ----------
 add_library(BookVoiceCore STATIC
     src/util.cpp
+    src/image_util.cpp
     src/document.cpp
     src/md_parser.cpp
     src/html_parser.cpp
@@ -44,7 +45,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "/w"
 )
 
-target_link_libraries(BookVoiceCore PUBLIC "${PDFIUM_DIR}/lib/pdfium.dll.lib" advapi32 shell32)
+target_link_libraries(BookVoiceCore PUBLIC "${PDFIUM_DIR}/lib/pdfium.dll.lib" advapi32 shell32 windowscodecs ole32)
 
 # 让可执行文件旁边始终有 pdfium.dll
 function(bookvoice_copy_runtime target)

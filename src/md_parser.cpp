@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "document.h"
+#include "image_util.h"
 #include "util.h"
 
 namespace bv {
@@ -260,22 +261,139 @@ std::vector<std::wstring> SplitLines(const std::wstring& text) {
     return lines;
 }
 
-void PushInlineBlock(std::vector<Block>& blocks, BlockStyle style, const std::wstring& text, int level = 0,
-                     bool inlineParse = true) {
+void PushTextSegment(std::vector<Block>& blocks, BlockStyle style, const std::wstring& text, int level) {
     if (Trim(text).empty()) {
         return;
     }
     Chapter tmp;
-    if (inlineParse) {
-        InlineParser parser;
-        parser.Parse(text, 0);
-        AddRunsBlock(tmp, style, std::move(parser.runs), level);
-    } else {
-        AddTextBlock(tmp, style, text, level);
-    }
+    InlineParser parser;
+    parser.Parse(text, 0);
+    AddRunsBlock(tmp, style, std::move(parser.runs), level);
     if (!tmp.blocks.empty()) {
         blocks.push_back(std::move(tmp.blocks[0]));
     }
+}
+
+// 识别 Markdown 图片语法 ![alt](dest "title")；成功时返回 dest（已去掉尖括号与 title）。
+bool TryParseImageSyntax(const std::wstring& s, size_t i, size_t& endPos, std::wstring& alt, std::wstring& dest) {
+    const size_t n = s.size();
+    if (i + 1 >= n || s[i] != L'!' || s[i + 1] != L'[') {
+        return false;
+    }
+    size_t j = i + 2;
+    int depth = 1;
+    while (j < n) {
+        if (s[j] == L'\\' && j + 1 < n) {
+            j += 2;
+            continue;
+        }
+        if (s[j] == L'[') {
+            ++depth;
+        } else if (s[j] == L']') {
+            --depth;
+            if (depth == 0) {
+                break;
+            }
+        }
+        ++j;
+    }
+    if (j >= n || j + 1 >= n || s[j + 1] != L'(') {
+        return false;
+    }
+    size_t k = j + 2;
+    int pDepth = 1;
+    while (k < n) {
+        if (s[k] == L'\\' && k + 1 < n) {
+            k += 2;
+            continue;
+        }
+        if (s[k] == L'(') {
+            ++pDepth;
+        } else if (s[k] == L')') {
+            --pDepth;
+            if (pDepth == 0) {
+                break;
+            }
+        }
+        ++k;
+    }
+    if (k >= n) {
+        return false;
+    }
+    alt = Trim(s.substr(i + 2, j - i - 2));
+    const std::wstring inner = Trim(s.substr(j + 2, k - j - 2));
+    dest.clear();
+    if (!inner.empty() && inner[0] == L'<') {
+        const size_t gt = inner.find(L'>');
+        if (gt != std::wstring::npos) {
+            dest = Trim(inner.substr(1, gt - 1));
+        }
+    }
+    if (dest.empty()) {
+        size_t sp = 0;
+        while (sp < inner.size() && !IsSpaceChar(inner[sp])) {
+            ++sp;
+        }
+        dest = inner.substr(0, sp);
+    }
+    if (dest.empty()) {
+        return false;
+    }
+    endPos = k + 1;
+    return true;
+}
+
+// 解析行内内容：文本段按原规则生成文本块，`![alt](dest)` 生成独立的图片块（跳过代码段与转义）。
+void PushInlineBlock(std::vector<Block>& blocks, BlockStyle style, const std::wstring& text, int level = 0,
+                     bool inlineParse = true) {
+    if (!inlineParse) {
+        PushTextSegment(blocks, style, text, level);
+        return;
+    }
+    if (Trim(text).empty()) {
+        return;
+    }
+    const size_t n = text.size();
+    size_t segStart = 0;
+    size_t i = 0;
+    auto flushText = [&](size_t end) {
+        if (end > segStart) {
+            PushTextSegment(blocks, style, text.substr(segStart, end - segStart), level);
+        }
+    };
+    while (i < n) {
+        const wchar_t c = text[i];
+        if (c == L'\\' && i + 1 < n) {
+            i += 2;
+            continue;
+        }
+        if (c == L'`') {
+            size_t ticks = 1;
+            while (i + ticks < n && text[i + ticks] == L'`') {
+                ++ticks;
+            }
+            const std::wstring delim(ticks, L'`');
+            const size_t close = text.find(delim, i + ticks);
+            i = (close == std::wstring::npos) ? (i + ticks) : (close + ticks);
+            continue;
+        }
+        if (c == L'!') {
+            size_t endPos = 0;
+            std::wstring alt;
+            std::wstring dest;
+            if (TryParseImageSyntax(text, i, endPos, alt, dest)) {
+                flushText(i);
+                Chapter tmp;
+                AddImageBlock(tmp, dest, alt);
+                blocks.push_back(std::move(tmp.blocks[0]));
+                segStart = endPos;
+                i = endPos;
+                continue;
+            }
+        }
+        ++i;
+    }
+    flushText(n);
 }
 
 bool IsFenceStart(const std::wstring& trimmed, wchar_t& fenceChar, int& fenceLen) {

@@ -6,6 +6,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,6 +37,9 @@ enum BvQueryMessage : UINT {
     WM_BV_QUERY_HOTKEY_OK = WM_APP + 111,      // bit0 切换热键，bit1 停止热键
     WM_BV_QUERY_MARGIN_X = WM_APP + 112,       // 左右留白设置（DIP）
     WM_BV_QUERY_CONTENT_LEFT = WM_APP + 113,   // 正文列左边缘（相对内容视图，DIP 取整）
+    WM_BV_QUERY_IMAGE_COUNT = WM_APP + 114,    // 当前章节图片块数量
+    WM_BV_QUERY_IMAGE_LOADED = WM_APP + 115,   // 当前章节可显示（字节与尺寸有效）的图片数
+    WM_BV_QUERY_IMAGE_CACHE = WM_APP + 116,    // 已解码并缓存的位图数量
 };
 
 class MainWindow {
@@ -99,6 +103,9 @@ class MainWindow {
   void PaintTopBar();
   void PaintSidebar();
   void PaintContent();
+  void PaintImageBlock(const Block& block, const BlockLayout& bl, const std::wstring& cacheKey, float baseX,
+                       float contentW, float top);
+  Microsoft::WRL::ComPtr<ID2D1Bitmap> GetImageBitmap(const Block& block, const std::wstring& cacheKey);
   void PaintWelcome();
   void PaintStatusBar();
   void PaintScrollbar();
@@ -210,6 +217,7 @@ class MainWindow {
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushScrollThumb_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushScrollThumbHot_;
   Microsoft::WRL::ComPtr<ID2D1Bitmap> logoBitmap_;  // 欢迎页 logo（设备相关位图，随渲染目标重建）
+  std::map<std::wstring, Microsoft::WRL::ComPtr<ID2D1Bitmap>> imageCache_;  // 正文图片位图缓存（随渲染目标/文档重建）
 
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtUi_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtUiBold_;

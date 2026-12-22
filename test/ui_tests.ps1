@@ -457,6 +457,36 @@ if ($Quick) {
 }
 
 # ---------------------------------------------------------------------------
+Write-Host "[10] 图片显示"
+$imgCases = @(
+    @{ File = 'sample_images.md';   Ch = 1; Img = 4; Loaded = 2; Cache = 1; Name = 'Markdown' },
+    @{ File = 'sample_images.epub'; Ch = 2; Img = 1; Loaded = 1; Cache = 1; Name = 'EPUB' },
+    @{ File = 'sample_images.pdf';  Ch = 1; Img = 1; Loaded = 1; Cache = 1; Name = 'PDF嵌入图' },
+    @{ File = 'sample_scan.pdf';    Ch = 1; Img = 1; Loaded = 1; Cache = 1; Name = 'PDF扫描页' }
+)
+foreach ($c in $imgCases) {
+    if (-not (Test-Path -LiteralPath (Join-Path $samples $c.File))) {
+        Write-Host "  [SKIP] 找不到样本：$($c.File)" -ForegroundColor Yellow
+        continue
+    }
+    $cfg = Join-Path $cfgRoot ('J_' + $c.Name)
+    $inst = Open-File -CfgDir $cfg -File (Join-Path $samples $c.File)
+    try {
+        Start-Sleep -Milliseconds 700
+        $st = Get-BvState $inst.Hwnd
+        $ic = Get-BvQuery -Hwnd $inst.Hwnd -Name ImageCount
+        $il = Get-BvQuery -Hwnd $inst.Hwnd -Name ImageLoaded
+        $ib = Get-BvQuery -Hwnd $inst.Hwnd -Name ImageCache
+        Check ($st.Loaded -eq 1 -and $st.ChapterCount -eq $c.Ch) "$($c.Name)：打开成功且章节数正确" "Loaded=$($st.Loaded) Ch=$($st.ChapterCount)"
+        Check ($ic -eq $c.Img) "$($c.Name)：当前章节图片块数 = $($c.Img)" "ImageCount=$ic"
+        Check ($il -eq $c.Loaded) "$($c.Name)：可显示图片数 = $($c.Loaded)" "ImageLoaded=$il"
+        Check ($ib -eq $c.Cache) "$($c.Name)：位图已实际解码并缓存（相同图片复用同一缓存）" "ImageCache=$ib"
+    } finally {
+        Close-Bv $inst
+    }
+}
+
+# ---------------------------------------------------------------------------
 Write-Host ''
 Write-Host ("界面自动化回归结果：通过 {0} 项，失败 {1} 项" -f $script:passed, $script:failed) -ForegroundColor $(if ($script:failed -eq 0) { 'Green' } else { 'Red' })
 if ($script:failed -gt 0) { exit 1 }

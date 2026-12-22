@@ -185,6 +185,7 @@ struct HtmlBuilder {
     bool inPre = false;
     int headingLevel = 0;
     bool listItemStart = false;
+    int svgDepth = 0;  // 跳过 svg 内的路径/文字，但保留其中的 <image> 图片
 
     std::wstring skipTag;
     int skipDepth = 0;
@@ -238,7 +239,7 @@ struct HtmlBuilder {
     }
 
     void AppendText(const std::wstring& text) {
-        if (text.empty()) {
+        if (text.empty() || svgDepth > 0) {
             return;
         }
         if (inPre) {
@@ -336,6 +337,26 @@ struct HtmlBuilder {
         anchors->push_back(std::move(a));
     }
 
+    void EmitImageTag(const HtmlTag& tag) {
+        std::wstring src;
+        if (const std::wstring* s = tag.GetAttr(L"src")) {
+            src = *s;
+        } else if (const std::wstring* h = tag.GetAttr(L"href")) {
+            src = *h;
+        }
+        if (Trim(src).empty()) {
+            return;
+        }
+        FlushBlock();
+        std::wstring alt;
+        if (const std::wstring* a = tag.GetAttr(L"alt")) {
+            alt = *a;
+        }
+        Chapter tmp;
+        AddImageBlock(tmp, Trim(src), Trim(alt));
+        chapter.blocks.push_back(std::move(tmp.blocks[0]));
+    }
+
     void HandleStartTag(const HtmlTag& tag) {
         const std::wstring& name = tag.name;
 
@@ -349,7 +370,24 @@ struct HtmlBuilder {
             return;
         }
 
-        static const wchar_t* kSkip[] = {L"script", L"style", L"head", L"svg", L"noscript", L"template", L"nav"};
+        if (name == L"svg") {
+            if (!tag.selfClosing) {
+                ++svgDepth;
+            }
+            return;
+        }
+        if (svgDepth > 0) {
+            if (name == L"image" && !tag.closing) {
+                EmitImageTag(tag);
+            }
+            return;
+        }
+        if (name == L"img" && !tag.closing) {
+            EmitImageTag(tag);
+            return;
+        }
+
+        static const wchar_t* kSkip[] = {L"script", L"style", L"head", L"noscript", L"template", L"nav"};
         for (const wchar_t* s : kSkip) {
             if (name == s) {
                 if (!tag.selfClosing) {
@@ -434,6 +472,12 @@ struct HtmlBuilder {
 
     void HandleEndTag(const HtmlTag& tag) {
         const std::wstring& name = tag.name;
+        if (svgDepth > 0) {
+            if (name == L"svg") {
+                --svgDepth;
+            }
+            return;
+        }
         if (!skipTag.empty()) {
             if (skipTag == L"head" && name == L"title" && capturingTitle) {
                 capturingTitle = false;

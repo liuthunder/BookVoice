@@ -86,6 +86,10 @@ StyleSpec SpecFor(BlockStyle style) {
             s.after = 1.1f;
             s.decoration = BlockDecoration::RuleLine;
             break;
+        case BlockStyle::Image:
+            s.before = 0.62f;
+            s.after = 0.85f;
+            break;
         default:
             s.before = 0.0f;
             s.after = 0.72f;
@@ -105,7 +109,8 @@ void ChapterLayout::Clear() {
 
 bool ChapterLayout::MatchesTheme(const ReaderTheme& theme, float viewWidth) const {
     return valid_ && bodySize_ == theme.bodySize && fontFamily_ == theme.fontFamily && codeFamily_ == theme.codeFamily &&
-           std::fabs(marginX_ - theme.marginX) < 0.5f && std::fabs(viewWidth_ - viewWidth) < 0.5f;
+           std::fabs(marginX_ - theme.marginX) < 0.5f && std::fabs(viewWidth_ - viewWidth) < 0.5f &&
+           std::fabs(maxImageH_ - theme.maxImageHeight) < 0.5f;
 }
 
 void ChapterLayout::Build(const Chapter& chapter, IDWriteFactory* dwrite, const ReaderTheme& theme, float viewWidth) {
@@ -115,6 +120,7 @@ void ChapterLayout::Build(const Chapter& chapter, IDWriteFactory* dwrite, const 
     codeFamily_ = theme.codeFamily;
     viewWidth_ = viewWidth;
     valid_ = true;
+    maxImageH_ = theme.maxImageHeight;
 
     const float body = theme.bodySize;
     // 正文列 = 视图宽度减去左右留白；留白由主题 marginX 决定（用户可在工具栏“边距”里调整）。
@@ -145,6 +151,33 @@ void ChapterLayout::Build(const Chapter& chapter, IDWriteFactory* dwrite, const 
         if (block.style == BlockStyle::Rule) {
             laid.y = y;
             laid.height = 1.0f;
+            y += laid.height + after;
+            blocks_.push_back(std::move(laid));
+            continue;
+        }
+
+        if (block.style == BlockStyle::Image) {
+            laid.y = y;
+            laid.isImage = true;
+            float dispW = 0.0f;
+            float dispH = 0.0f;
+            if (!block.imageBytes.empty() && block.imageWidth > 0 && block.imageHeight > 0) {
+                const float iw = static_cast<float>(block.imageWidth);
+                const float ih = static_cast<float>(block.imageHeight);
+                const float maxW = std::max(120.0f, contentWidth_);
+                const float maxH = std::max(120.0f, theme.maxImageHeight);
+                float scale = std::min(maxW / iw, maxH / ih);
+                scale = std::min(scale, 1.5f);  // 小图最多放大到 1.5 倍，避免过度模糊
+                dispW = std::max(24.0f, iw * scale);
+                dispH = std::max(24.0f, ih * scale);
+            } else {
+                // 图片缺失或无法解码：留一个占位框显示提示文字。
+                dispW = std::min(contentWidth_, 420.0f);
+                dispH = 92.0f;
+            }
+            laid.imageW = dispW;
+            laid.imageH = dispH;
+            laid.height = dispH;
             y += laid.height + after;
             blocks_.push_back(std::move(laid));
             continue;
