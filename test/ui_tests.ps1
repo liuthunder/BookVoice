@@ -197,7 +197,7 @@ try {
 
     Send-BvHotkey -Hwnd $h -Id 1
     $st = Wait-State $h { param($s) $s.TtsState -eq 1 }
-    Check ($st.TtsState -eq 1) '全局热键 1（Ctrl+Alt+Space）：开始朗读' "tts=$($st.TtsState)"
+    Check ($st.TtsState -eq 1) '全局热键 1（Ctrl+Alt+Z）：开始朗读' "tts=$($st.TtsState)"
     Check ($st.Utterance -ge 0) '朗读中当前句索引 >= 0' "utt=$($st.Utterance)"
 
     Send-BvHotkey -Hwnd $h -Id 1

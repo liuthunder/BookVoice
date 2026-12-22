@@ -4,7 +4,7 @@ BookVoice 是一个 **本地电子书朗读阅读器**，支持 *PDF*、EPUB、T
 同一段里的换行会被合并。
 
 > 双击正文可以从该处开始朗读。
-> 全局快捷键是 Ctrl+Alt+Space。
+> 全局快捷键是 Ctrl+Alt+Z。
 
 ## 常见操作
 
@@ -31,7 +31,7 @@ int main() {
 
 | 按键 | 作用 |
 | --- | --- |
-| `Ctrl+Alt+Space` | 开始、暂停或继续朗读 |
+| `Ctrl+Alt+Z` | 开始、暂停或继续朗读 |
 | `Ctrl+Alt+S` | 停止朗读 |
 
 Setext 标题

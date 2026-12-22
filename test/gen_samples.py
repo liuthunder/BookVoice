@@ -49,7 +49,7 @@ BookVoice 是一个 **本地电子书朗读阅读器**，支持 *PDF*、EPUB、T
 同一段里的换行会被合并。
 
 > 双击正文可以从该处开始朗读。
-> 全局快捷键是 Ctrl+Alt+Space。
+> 全局快捷键是 Ctrl+Alt+Z。
 
 ## 常见操作
 
@@ -76,7 +76,7 @@ int main() {
 
 | 按键 | 作用 |
 | --- | --- |
-| `Ctrl+Alt+Space` | 开始、暂停或继续朗读 |
+| `Ctrl+Alt+Z` | 开始、暂停或继续朗读 |
 | `Ctrl+Alt+S` | 停止朗读 |
 
 Setext 标题
@@ -114,7 +114,7 @@ def make_pdf_html():
   </ul>
   <div class="page">
     <h1>第二页 章节标题</h1>
-    <p>第二页的正文内容。Global hotkey Ctrl+Alt+Space toggles reading, and Ctrl+Alt+S stops it.</p>
+    <p>第二页的正文内容。Global hotkey Ctrl+Alt+Z toggles reading, and Ctrl+Alt+S stops it.</p>
     <p>最后一页用于确认多页文档能够按页分章，并且目录里能看到两页。</p>
   </div>
 </body>

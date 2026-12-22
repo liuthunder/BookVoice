@@ -213,11 +213,11 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             CreateGraphicResources();
-            hotkeyToggleOk_ = RegisterHotKey(hwnd_, kHotkeyToggle, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE) != FALSE;
+            hotkeyToggleOk_ = RegisterHotKey(hwnd_, kHotkeyToggle, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Z') != FALSE;
             hotkeyStopOk_ = RegisterHotKey(hwnd_, kHotkeyStop, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'S') != FALSE;
             DragAcceptFiles(hwnd_, TRUE);
             if (!hotkeyToggleOk_) {
-                SetStatus(L"提示：全局热键 Ctrl+Alt+Space 已被其他程序占用", 8000);
+                SetStatus(L"提示：全局热键 Ctrl+Alt+Z 已被其他程序占用", 8000);
             }
             return 0;
         }
@@ -1154,7 +1154,7 @@ void MainWindow::PaintWelcome() {
 
     // 底部提示
     const float hint1 = clientH_ - statusH_ - progressH_ - 66.0f;
-    DrawTextInRect(L"全局热键：Ctrl+Alt+Space 开始 / 暂停 / 继续朗读 · Ctrl+Alt+S 停止朗读",
+    DrawTextInRect(L"全局热键：Ctrl+Alt+Z 开始 / 暂停 / 继续朗读 · Ctrl+Alt+S 停止朗读",
                    D2D1::RectF(20.0f, hint1, clientW_ - 20.0f, hint1 + 24.0f), fmtHint_.Get(), brushMuted_.Get());
     DrawTextInRect(L"也可以把 PDF / EPUB / TXT / MD 文件直接拖进窗口", D2D1::RectF(20.0f, hint1 + 22.0f, clientW_ - 20.0f, hint1 + 46.0f),
                    fmtHint_.Get(), brushMuted_.Get());
@@ -1598,7 +1598,7 @@ void MainWindow::PauseReading() {
     ttsState_ = TtsState::Paused;
     UpdateLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
-    SetStatus(L"已暂停朗读，按 Ctrl+Alt+Space 继续", 2600);
+    SetStatus(L"已暂停朗读，按 Ctrl+Alt+Z 继续", 2600);
 }
 
 void MainWindow::ResumeReading() {
@@ -1860,7 +1860,7 @@ void MainWindow::ShowAboutDialog() {
     text += L"BookVoice 电子书朗读阅读器\r\n\r\n";
     text += L"支持格式：PDF、EPUB、TXT、Markdown\r\n\r\n";
     text += L"快捷键：\r\n";
-    text += L"  Ctrl+Alt+Space（全局）  开始 / 暂停 / 继续朗读\r\n";
+    text += L"  Ctrl+Alt+Z（全局）      开始 / 暂停 / 继续朗读\r\n";
     text += L"  Ctrl+Alt+S（全局）      停止朗读\r\n";
     text += L"  Ctrl+O                  打开文件\r\n";
     text += L"  Space                   开始 / 暂停 / 继续朗读\r\n";
@@ -1873,7 +1873,7 @@ void MainWindow::ShowAboutDialog() {
     text += L"  F11 / Esc               全屏 / 退出全屏\r\n";
     text += L"  Ctrl+Home / Ctrl+End    跳到全书开头 / 结尾\r\n\r\n";
     text += L"全局热键状态：";
-    text += hotkeyToggleOk_ ? L"Ctrl+Alt+Space 已注册" : L"Ctrl+Alt+Space 注册失败（可能被占用）";
+    text += hotkeyToggleOk_ ? L"Ctrl+Alt+Z 已注册" : L"Ctrl+Alt+Z 注册失败（可能被占用）";
     text += L"；";
     text += hotkeyStopOk_ ? L"Ctrl+Alt+S 已注册" : L"Ctrl+Alt+S 注册失败（可能被占用）";
     MessageBoxW(hwnd_, text.c_str(), L"BookVoice - 使用说明", MB_OK | MB_ICONINFORMATION);
