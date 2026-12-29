@@ -185,9 +185,11 @@ struct TtsEngine::Impl {
     std::wstring pendingText;
     std::wstring selectedId;
     bool quitting = false;
-    std::atomic<bool> done{true};
     std::atomic<bool> paused{false};
     std::atomic<unsigned long long> sequence{0};
+    // 已完成朗读的那一句的序号；与 sequence 比较判断“当前句是否读完”，
+    // 避免过时任务结束时把新一句误判成读完。
+    std::atomic<unsigned long long> doneSequence{0};
     std::atomic<bool> ready{false};
     int rate = 0;
     ComPtr<ISpeechSynthesizer> synth;
@@ -407,12 +409,11 @@ void TtsEngine::Impl::ThreadMain() {
             continue;
         }
         const unsigned long long mySequence = sequence.load();
-        done = false;
         std::vector<BYTE> wav;
         if (synth != nullptr && Synthesize(voiceId, text, speakingRate, &wav)) {
             PlayWavBlocking(wav, mySequence);
         }
-        done = true;
+        doneSequence.store(mySequence);
     }
     winrtVoices.clear();
     synth.Reset();
@@ -698,7 +699,6 @@ bool TtsEngine::Speak(const std::wstring& text, std::wstring* error) {
             impl_->pendingText = text;
         }
         impl_->paused = false;
-        impl_->done = false;
         impl_->sequence.fetch_add(1);
         SetEvent(impl_->taskEvent);
         return true;
@@ -719,7 +719,7 @@ bool TtsEngine::Speak(const std::wstring& text, std::wstring* error) {
 
 bool TtsEngine::IsUtteranceDone() const {
     if (useWinRt_ && impl_ != nullptr) {
-        return impl_->done.load();
+        return impl_->doneSequence.load() >= impl_->sequence.load();
     }
     if (voice_ == nullptr) {
         return true;
