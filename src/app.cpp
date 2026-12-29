@@ -15,6 +15,7 @@
 #include "file_assoc.h"
 #include "resource.h"
 #include "util.h"
+#include "voice_name.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -536,7 +537,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         HandleMediaPlayPause();
         return 0;
     }
-    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_LOADING) {
+    if (msg >= WM_BV_QUERY_LOADED && msg <= WM_BV_QUERY_VOICE_INDEX) {
         switch (msg) {
             case WM_BV_QUERY_LOADED:
                 return hasDoc_ ? 1 : 0;
@@ -596,6 +597,12 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 return static_cast<LRESULT>(imageCache_.size());
             case WM_BV_QUERY_LOADING:
                 return (hasDoc_ && doc_.loading) ? 1 : 0;
+            case WM_BV_QUERY_VOICE_COUNT:
+                EnsureTts();
+                return static_cast<LRESULT>(tts_.Voices().size());
+            case WM_BV_QUERY_VOICE_INDEX:
+                EnsureTts();
+                return static_cast<LRESULT>(tts_.SelectedVoiceIndex());
             default:
                 break;
         }
@@ -1956,11 +1963,21 @@ bool MainWindow::EnsureTts() {
 
 int MainWindow::AutoVoiceIndex() const {
     const auto& voices = tts_.Voices();
+    int firstChinese = -1;
     for (int i = 0; i < static_cast<int>(voices.size()); ++i) {
-        if (voices[static_cast<size_t>(i)].language == L"804" ||
-            voices[static_cast<size_t>(i)].language.rfind(L"804", 0) == 0) {
+        const VoiceInfo& v = voices[static_cast<size_t>(i)];
+        if (!VoiceLanguageIsChinese(v.language, v.name)) {
+            continue;
+        }
+        if (_wcsicmp(v.gender.c_str(), L"Male") == 0) {
             return i;
         }
+        if (firstChinese < 0) {
+            firstChinese = i;
+        }
+    }
+    if (firstChinese >= 0) {
+        return firstChinese;
     }
     return voices.empty() ? -1 : 0;
 }
@@ -2376,14 +2393,14 @@ void MainWindow::ShowButtonMenu(int buttonId) {
         const bool ttsOk = EnsureTts();
         if (ttsOk) {
             AppendMenuW(menu, MF_STRING | (config_.voiceTokenId.empty() ? MF_CHECKED : 0), kCmdVoiceBase,
-                        L"自动（优先中文语音）");
+                        L"自动（优先中文男声）");
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             const auto& voices = tts_.Voices();
             for (int i = 0; i < static_cast<int>(voices.size()) && i < 64; ++i) {
                 const UINT flags =
                     MF_STRING | (config_.voiceTokenId == voices[static_cast<size_t>(i)].tokenId ? MF_CHECKED : 0);
                 AppendMenuW(menu, flags, static_cast<UINT_PTR>(kCmdVoiceBase + 1 + i),
-                            voices[static_cast<size_t>(i)].name.c_str());
+                            voices[static_cast<size_t>(i)].label.c_str());
             }
         } else {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, kCmdVoiceBase, L"语音引擎不可用");
@@ -2647,12 +2664,12 @@ void MainWindow::ExecuteCommand(int id) {
             }
             config_.voiceTokenId.clear();
             config_.Save();
-            SetStatus(L"朗读语音：自动（优先中文语音）", 2200);
+            SetStatus(L"朗读语音：自动（优先中文男声）", 2200);
         } else if (voiceIdx < static_cast<int>(tts_.Voices().size())) {
             if (tts_.SelectVoiceByIndex(voiceIdx)) {
                 config_.voiceTokenId = tts_.Voices()[static_cast<size_t>(voiceIdx)].tokenId;
                 config_.Save();
-                SetStatus(L"朗读语音：" + tts_.Voices()[static_cast<size_t>(voiceIdx)].name, 2600);
+                SetStatus(L"朗读语音：" + tts_.Voices()[static_cast<size_t>(voiceIdx)].label, 2600);
             }
         }
         return;

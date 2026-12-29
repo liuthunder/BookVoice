@@ -11,12 +11,17 @@
 namespace bv {
 
 struct VoiceInfo {
-    std::wstring name;
-    std::wstring tokenId;
+    std::wstring name;      // 系统原名，如 “Microsoft Kangkang - Chinese (Simplified, PRC)”
+    std::wstring tokenId;   // SAPI token id，用于写配置后下次恢复
     std::wstring language;  // 例如 "804" 或 "409"
+    std::wstring gender;    // "Male" / "Female"，可能为空
+    std::wstring label;     // 菜单显示名，如“康康（中文 · 男声）”
+    bool oneCore = false;   // 来自 Windows OneCore 语音目录
 };
 
 // 对 Windows SAPI 5 语音的薄封装：逐句异步朗读，支持暂停/继续/停止。
+// 语音列表同时枚举 SAPI5（Speech\Voices）与 OneCore（Speech_OneCore\Voices）
+// 两处，OneCore 的中文语音（如康康/瑶瑶）经能力探测确认可被 SAPI 驱动后才列入。
 class TtsEngine {
  public:
   TtsEngine();
@@ -44,7 +49,15 @@ class TtsEngine {
   void Stop();
 
  private:
+  struct PendingVoice {
+    VoiceInfo info;
+    Microsoft::WRL::ComPtr<ISpObjectToken> token;
+  };
+
+  void CollectVoices(const wchar_t* categoryId, bool oneCore, std::vector<PendingVoice>* out,
+                     std::vector<std::wstring>* seenShortNames);
   bool ApplyVoice(int index);
+
   Microsoft::WRL::ComPtr<ISpVoice> voice_;
   std::vector<VoiceInfo> voices_;
   std::vector<Microsoft::WRL::ComPtr<ISpObjectToken>> tokens_;

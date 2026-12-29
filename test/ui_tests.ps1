@@ -305,9 +305,13 @@ $cfgE = Join-Path $cfgRoot 'E'
 $inst = Open-File -CfgDir $cfgE -File (Join-Path $samples 'sample.md')
 $h = $inst.Hwnd
 try {
+    $voiceCount = Get-BvQuery -Hwnd $h -Name 'VoiceCount'
+    Check ($voiceCount -ge 2) '可用语音数量 >= 2（含中文语音）' "voiceCount=$voiceCount"
     [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2101)  # 语速：稍慢（-1）
     [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2201)  # 字体：宋体
     [void](Send-BvMsg -Hwnd $h -Msg $WM_COMMAND -W 2001)  # 语音：列表第 1 个
+    Start-Sleep -Milliseconds 150
+    Check ((Get-BvQuery -Hwnd $h -Name 'VoiceIndex') -eq 0) '语音命令选中列表第 1 个（中文男声）' "voiceIndex=$(Get-BvQuery -Hwnd $h -Name 'VoiceIndex')"
 
     Send-BvClickDip -Hwnd $h -X 600 -Y 190 -DoubleClick
     $st = Wait-State $h { param($s) $s.TtsState -eq 1 }

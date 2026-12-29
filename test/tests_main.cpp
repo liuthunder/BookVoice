@@ -9,6 +9,7 @@
 #include "file_assoc.h"
 #include "image_util.h"
 #include "util.h"
+#include "voice_name.h"
 
 using namespace bv;
 
@@ -599,6 +600,41 @@ void TestConfigRecent() {
           "config: reopening recent moves to front and dedups");
 }
 
+void TestVoiceNames() {
+    Check(VoiceShortName(L"Microsoft Kangkang - Chinese (Simplified, PRC)") == L"Kangkang",
+          "voice: short name strips vendor and locale suffix");
+    Check(VoiceShortName(L"Microsoft Huihui Desktop - Chinese (Simplified)") == L"Huihui",
+          "voice: short name strips Desktop suffix");
+    Check(VoiceShortName(L"Microsoft Zira Desktop - English (United States)") == L"Zira",
+          "voice: short name for english voice");
+    Check(VoiceShortName(L"Plain Voice") == L"Plain Voice", "voice: short name falls back to full name");
+
+    Check(VoiceLanguageTag(L"804") == L"中文", "voice: 0x804 maps to chinese");
+    Check(VoiceLanguageTag(L"409") == L"英文", "voice: 0x409 maps to english");
+    Check(VoiceLanguageTag(L"411") == L"日语", "voice: 0x411 maps to japanese");
+    Check(VoiceLanguageTag(L"0409") == L"英文", "voice: leading zero lcid maps to english");
+    Check(VoiceLanguageTag(L"") == L"", "voice: empty language has no tag");
+    Check(VoiceLanguageTag(L"zzz") == L"", "voice: unknown language has no tag");
+
+    Check(VoiceGenderTag(L"Male") == L"男声", "voice: Male maps to male tag");
+    Check(VoiceGenderTag(L"female") == L"女声", "voice: Female maps to female tag (case insensitive)");
+    Check(VoiceGenderTag(L"") == L"", "voice: empty gender has no tag");
+
+    Check(VoiceLanguageIsChinese(L"804", L""), "voice: 0x804 is chinese");
+    Check(!VoiceLanguageIsChinese(L"409", L"Microsoft Zira Desktop - English (United States)"),
+          "voice: english voice is not chinese");
+    Check(VoiceLanguageIsChinese(L"", L"Microsoft Huihui - Chinese (Simplified)"),
+          "voice: chinese detected from name when language missing");
+
+    Check(VoiceLabel(L"Microsoft Kangkang - Chinese (Simplified, PRC)", L"804", L"Male") == L"康康（中文 · 男声）",
+          "voice: kangkang label");
+    Check(VoiceLabel(L"Microsoft Zira Desktop - English (United States)", L"409", L"Female") == L"Zira（英文 · 女声）",
+          "voice: zira label");
+    Check(VoiceLabel(L"Some Voice", L"", L"") == L"Some Voice", "voice: label without tags");
+    Check(VoiceLabel(L"Microsoft Yaoyao - Chinese (Simplified, PRC)", L"804", L"") == L"瑶瑶（中文）",
+          "voice: label with language only");
+}
+
 void TestPdfProgressive(const std::wstring& samplesDir) {
     const std::wstring p = samplesDir + L"\\sample.pdf";
     if (FileExists(p)) {
@@ -724,6 +760,7 @@ int wmain(int argc, wchar_t** argv) {
     TestUtterances();
     TestFiles(samplesDir);
     TestConfigRecent();
+    TestVoiceNames();
     TestPdfProgressive(samplesDir);
     TestImages(samplesDir);
     TestFileAssoc();

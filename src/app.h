@@ -44,6 +44,8 @@ enum BvQueryMessage : UINT {
     WM_BV_QUERY_IMAGE_CACHE = WM_APP + 116,    // 已解码并缓存的位图数量
     WM_BV_QUERY_MEDIA_KEY_OK = WM_APP + 117,   // 1 = 媒体播放/暂停键全局钩子已安装
     WM_BV_QUERY_LOADING = WM_APP + 118,        // 1 = PDF 剩余页面仍在后台解析
+    WM_BV_QUERY_VOICE_COUNT = WM_APP + 119,    // 可用朗读语音数量
+    WM_BV_QUERY_VOICE_INDEX = WM_APP + 120,    // 当前选中语音下标（-1 = 未确定）
 };
 
 class MainWindow {

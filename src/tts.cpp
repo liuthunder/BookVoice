@@ -3,11 +3,16 @@
 #include <algorithm>
 #include <cwctype>
 
+#include "voice_name.h"
+
 namespace bv {
 
 namespace {
 
-std::wstring TokenLanguage(ISpObjectToken* token) {
+constexpr wchar_t kOneCoreVoices[] = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices";
+
+// 读取语音 token 的 Attributes 下的字符串属性（Language / Gender 等）。
+std::wstring TokenAttribute(ISpObjectToken* token, const wchar_t* name) {
     if (token == nullptr) {
         return {};
     }
@@ -15,31 +20,22 @@ std::wstring TokenLanguage(ISpObjectToken* token) {
     if (FAILED(token->OpenKey(L"Attributes", &attrKey)) || attrKey == nullptr) {
         return {};
     }
-    wchar_t buf[128]{};
-    ULONG bytes = sizeof(buf);
-    std::wstring lang;
-    LPWSTR value = nullptr;
-    if (SUCCEEDED(attrKey->GetStringValue(L"Language", &value)) && value != nullptr) {
-        lang = value;
-        CoTaskMemFree(value);
+    std::wstring value;
+    LPWSTR raw = nullptr;
+    if (SUCCEEDED(attrKey->GetStringValue(name, &raw)) && raw != nullptr) {
+        value = raw;
+        CoTaskMemFree(raw);
     }
-    (void)buf;
-    (void)bytes;
     attrKey->Release();
-    return lang;
+    return value;
 }
 
-bool IsChineseLang(const std::wstring& lang) {
-    const std::wstring lower = [&]() {
-        std::wstring s = lang;
-        for (auto& c : s) {
-            c = static_cast<wchar_t>(towlower(c));
-        }
-        return s;
-    }();
-    return lower.find(L"804") != std::wstring::npos || lower.find(L"404") != std::wstring::npos ||
-           lower.find(L"1004") != std::wstring::npos || lower.find(L"c04") != std::wstring::npos ||
-           lower.find(L"chinese") != std::wstring::npos || lower.find(L"zh") != std::wstring::npos;
+// 排序：中文男声 → 中文其他 → 其他语言。
+int VoiceRank(const VoiceInfo& info) {
+    if (VoiceLanguageIsChinese(info.language, info.name)) {
+        return _wcsicmp(info.gender.c_str(), L"Male") == 0 ? 0 : 1;
+    }
+    return 2;
 }
 
 }  // namespace
@@ -50,6 +46,68 @@ TtsEngine::~TtsEngine() {
     Stop();
     voice_.Reset();
     tokens_.clear();
+}
+
+void TtsEngine::CollectVoices(const wchar_t* categoryId, bool oneCore, std::vector<PendingVoice>* out,
+                              std::vector<std::wstring>* seenShortNames) {
+    Microsoft::WRL::ComPtr<ISpObjectTokenCategory> category;
+    const HRESULT catHr = CoCreateInstance(__uuidof(SpObjectTokenCategory), nullptr, CLSCTX_INPROC_SERVER,
+                                           __uuidof(ISpObjectTokenCategory),
+                                           reinterpret_cast<void**>(category.GetAddressOf()));
+    if (FAILED(catHr) || category == nullptr) {
+        return;
+    }
+    if (FAILED(category->SetId(categoryId, FALSE))) {
+        return;
+    }
+    Microsoft::WRL::ComPtr<IEnumSpObjectTokens> enumTokens;
+    if (FAILED(category->EnumTokens(nullptr, nullptr, enumTokens.GetAddressOf())) || enumTokens == nullptr) {
+        return;
+    }
+    while (true) {
+        Microsoft::WRL::ComPtr<ISpObjectToken> token;
+        ULONG fetched = 0;
+        if (enumTokens->Next(1, token.GetAddressOf(), &fetched) != S_OK || fetched == 0 || token == nullptr) {
+            break;
+        }
+        PendingVoice pending;
+        LPOLESTR desc = nullptr;
+        if (SUCCEEDED(token->GetStringValue(nullptr, &desc)) && desc != nullptr) {
+            pending.info.name = desc;
+            CoTaskMemFree(desc);
+        }
+        LPOLESTR id = nullptr;
+        if (SUCCEEDED(token->GetId(&id)) && id != nullptr) {
+            pending.info.tokenId = id;
+            CoTaskMemFree(id);
+        }
+        if (pending.info.name.empty() || pending.info.tokenId.empty()) {
+            continue;
+        }
+        pending.info.language = TokenAttribute(token.Get(), L"Language");
+        pending.info.gender = TokenAttribute(token.Get(), L"Gender");
+        pending.info.oneCore = oneCore;
+        pending.info.label = VoiceLabel(pending.info.name, pending.info.language, pending.info.gender);
+
+        // 同一个声音通常同时存在于 SAPI5 与 OneCore；保留先枚举到的（SAPI5 的 Desktop 版）。
+        const std::wstring shortName = VoiceShortName(pending.info.name);
+        const bool duplicated =
+            std::any_of(seenShortNames->begin(), seenShortNames->end(), [&](const std::wstring& seen) {
+                return _wcsicmp(seen.c_str(), shortName.c_str()) == 0;
+            });
+        if (duplicated) {
+            continue;
+        }
+        // OneCore 语音要先确认能被 SAPI 驱动（SetVoice 成功），否则列出来也读不出声。
+        if (oneCore) {
+            if (voice_ == nullptr || FAILED(voice_->SetVoice(token.Get()))) {
+                continue;
+            }
+        }
+        seenShortNames->push_back(shortName);
+        pending.token = token;
+        out->push_back(std::move(pending));
+    }
 }
 
 bool TtsEngine::Init(std::wstring* error) {
@@ -69,40 +127,24 @@ bool TtsEngine::Init(std::wstring* error) {
         return false;
     }
 
-    // 枚举系统已安装的语音。
-    Microsoft::WRL::ComPtr<ISpObjectTokenCategory> category;
-    HRESULT catHr = CoCreateInstance(__uuidof(SpObjectTokenCategory), nullptr, CLSCTX_INPROC_SERVER,
-                                     __uuidof(ISpObjectTokenCategory),
-                                     reinterpret_cast<void**>(category.GetAddressOf()));
-    if (SUCCEEDED(catHr) && category != nullptr) {
-        catHr = category->SetId(SPCAT_VOICES, FALSE);
-        Microsoft::WRL::ComPtr<IEnumSpObjectTokens> enumTokens;
-        if (SUCCEEDED(catHr) && SUCCEEDED(category->EnumTokens(nullptr, nullptr, enumTokens.GetAddressOf()))) {
-            while (true) {
-                Microsoft::WRL::ComPtr<ISpObjectToken> token;
-                ULONG fetched = 0;
-                if (enumTokens->Next(1, token.GetAddressOf(), &fetched) != S_OK || fetched == 0 || token == nullptr) {
-                    break;
-                }
-                VoiceInfo info;
-                LPOLESTR desc = nullptr;
-                if (SUCCEEDED(token->GetStringValue(nullptr, &desc)) && desc != nullptr) {
-                    info.name = desc;
-                    CoTaskMemFree(desc);
-                }
-                LPOLESTR id = nullptr;
-                if (SUCCEEDED(token->GetId(&id)) && id != nullptr) {
-                    info.tokenId = id;
-                    CoTaskMemFree(id);
-                }
-                info.language = TokenLanguage(token.Get());
-                if (info.name.empty()) {
-                    info.name = L"语音 " + std::to_wstring(voices_.size() + 1);
-                }
-                voices_.push_back(std::move(info));
-                tokens_.push_back(std::move(token));
-            }
+    std::vector<PendingVoice> pending;
+    std::vector<std::wstring> seen;
+    CollectVoices(SPCAT_VOICES, false, &pending, &seen);
+    CollectVoices(kOneCoreVoices, true, &pending, &seen);
+
+    std::stable_sort(pending.begin(), pending.end(), [](const PendingVoice& a, const PendingVoice& b) {
+        const int ra = VoiceRank(a.info);
+        const int rb = VoiceRank(b.info);
+        if (ra != rb) {
+            return ra < rb;
         }
+        return _wcsicmp(a.info.label.c_str(), b.info.label.c_str()) < 0;
+    });
+    voices_.clear();
+    tokens_.clear();
+    for (auto& item : pending) {
+        voices_.push_back(std::move(item.info));
+        tokens_.push_back(std::move(item.token));
     }
 
     if (voices_.empty()) {
@@ -112,10 +154,10 @@ bool TtsEngine::Init(std::wstring* error) {
         return true;
     }
 
-    // 默认选第一个中文语音，否则第一个。
+    // 默认选第一个中文语音（排序后中文男声在最前）。
     int choice = 0;
     for (int i = 0; i < static_cast<int>(voices_.size()); ++i) {
-        if (IsChineseLang(voices_[static_cast<size_t>(i)].language)) {
+        if (VoiceLanguageIsChinese(voices_[static_cast<size_t>(i)].language, voices_[static_cast<size_t>(i)].name)) {
             choice = i;
             break;
         }

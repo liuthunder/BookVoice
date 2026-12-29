@@ -24,6 +24,7 @@ add_library(BookVoiceCore STATIC
     src/pdf_reader.cpp
     src/config.cpp
     src/file_assoc.cpp
+    src/voice_name.cpp
 )
 
 target_include_directories(BookVoiceCore PUBLIC
