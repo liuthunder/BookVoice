@@ -65,6 +65,9 @@ class ChapterLayout {
   // 计算块内 [localStart, localStart+localLen) 在章节坐标系下的高亮矩形。
   void RangeRects(int blockIndex, int localStart, int localLen, std::vector<D2D1_RECT_F>& rects) const;
 
+  // 用字体自带的下划线标出块内 [localStart, localStart+localLen)（on=false 清除）。
+  void SetUnderline(int blockIndex, int localStart, int localLen, bool on);
+
   float bodySize() const { return bodySize_; }
   const std::wstring& fontFamily() const { return fontFamily_; }
   bool MatchesTheme(const ReaderTheme& theme, float viewWidth) const;

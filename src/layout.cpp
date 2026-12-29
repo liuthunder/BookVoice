@@ -378,4 +378,18 @@ void ChapterLayout::RangeRects(int blockIndex, int localStart, int localLen, std
     }
 }
 
+void ChapterLayout::SetUnderline(int blockIndex, int localStart, int localLen, bool on) {
+    if (blockIndex < 0 || blockIndex >= static_cast<int>(blocks_.size()) || localLen <= 0) {
+        return;
+    }
+    BlockLayout& b = blocks_[static_cast<size_t>(blockIndex)];
+    if (b.textLayout == nullptr) {
+        return;
+    }
+    DWRITE_TEXT_RANGE range{};
+    range.startPosition = static_cast<UINT32>(std::max(0, localStart));
+    range.length = static_cast<UINT32>(localLen);
+    b.textLayout->SetUnderline(on ? TRUE : FALSE, range);
+}
+
 }  // namespace bv

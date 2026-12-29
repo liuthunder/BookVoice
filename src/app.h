@@ -156,6 +156,7 @@ class MainWindow {
   void StopReadingSilently();
   void FinishReading();
   void ScrollToHighlight();
+  void SyncReadingUnderline();
   void SetRate(int rate);
   int AutoVoiceIndex() const;
 
@@ -226,6 +227,11 @@ class MainWindow {
   std::wstring ttsInitError_;
   TtsState ttsState_ = TtsState::Idle;
   int utterIdx_ = -1;
+  // 当前已用字体下划线标出的句子范围（-1 表示没有）
+  int ulChapter_ = -1;
+  int ulBlock_ = -1;
+  int ulStart_ = 0;
+  int ulLen_ = 0;
 
   // 绘图资源
   Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
@@ -240,7 +246,6 @@ class MainWindow {
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushAccent_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushAccentHover_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushAccentSoft_;
-  Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushHighlight_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushCodeBg_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushQuoteBar_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushQuoteText_;

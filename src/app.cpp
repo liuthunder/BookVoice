@@ -103,7 +103,6 @@ constexpr UINT32 kColMuted = 0x7A7A7A;
 constexpr UINT32 kColAccent = 0xB4532A;
 constexpr UINT32 kColAccentHover = 0x9C4521;
 constexpr UINT32 kColAccentSoft = 0xF5E6DE;
-constexpr UINT32 kColHighlight = 0xFFE08A;
 constexpr UINT32 kColCodeBg = 0xF3F4F6;
 constexpr UINT32 kColQuoteBar = 0xBDBDBD;
 constexpr UINT32 kColQuoteText = 0x4B5563;
@@ -704,7 +703,6 @@ void MainWindow::CreateBrushes() {
     make(brushAccent_, kColAccent);
     make(brushAccentHover_, kColAccentHover);
     make(brushAccentSoft_, kColAccentSoft);
-    make(brushHighlight_, kColHighlight);
     make(brushCodeBg_, kColCodeBg);
     make(brushQuoteBar_, kColQuoteBar);
     make(brushQuoteText_, kColQuoteText);
@@ -857,7 +855,6 @@ void MainWindow::DiscardRenderTarget() {
     brushAccent_.Reset();
     brushAccentHover_.Reset();
     brushAccentSoft_.Reset();
-    brushHighlight_.Reset();
     brushCodeBg_.Reset();
     brushQuoteBar_.Reset();
     brushQuoteText_.Reset();
@@ -1048,6 +1045,11 @@ void MainWindow::ClearLayouts() {
     docTotalHeight_ = 0.0f;
     builtLayoutValid_ = false;
     builtViewWidth_ = -1.0f;
+    // 排版重建后旧的 IDWriteTextLayout 已释放，下划线标记作废。
+    ulChapter_ = -1;
+    ulBlock_ = -1;
+    ulStart_ = 0;
+    ulLen_ = 0;
 }
 
 const ChapterLayout* MainWindow::LayoutAt(int chapter) const {
@@ -1320,6 +1322,8 @@ void MainWindow::Paint() {
     if (!brushBg_ || !brushSurface_) {
         CreateBrushes();
     }
+    // 让“正在朗读的句子”与当前状态一致（字体自带下划线，随文字在一起绘制）。
+    SyncReadingUnderline();
     rt_->BeginDraw();
     rt_->SetTransform(D2D1::Matrix3x2F::Identity());
     rt_->Clear(ColorOf(kColPaper));
@@ -1415,15 +1419,6 @@ void MainWindow::PaintContent() {
     const float viewGlobalBottom = scrollY_ + contentAreaH_;
     const int startChapter = std::clamp(ChapterAtGlobalY(viewGlobalTop), 0, static_cast<int>(doc_.chapters.size()) - 1);
 
-    // 当前朗读句所在的章节与本块（用于绘制高亮）
-    int hlChapter = -1;
-    int hlBlock = -1;
-    if (ttsState_ != TtsState::Idle && utterIdx_ >= 0 && utterIdx_ < static_cast<int>(utterances_.size())) {
-        const Utterance& u = utterances_[static_cast<size_t>(utterIdx_)];
-        hlChapter = u.chapter;
-        hlBlock = u.block;
-    }
-
     for (int ch = startChapter; ch < static_cast<int>(doc_.chapters.size()); ++ch) {
         const ChapterSlot& slot = chapterLayouts_[static_cast<size_t>(ch)];
         if (slot.top > viewGlobalBottom + 4.0f) {
@@ -1450,21 +1445,6 @@ void MainWindow::PaintContent() {
         const float baseX = contentAreaX_ + lay->ContentLeft();
         const float contentW = lay->ContentWidth();
 
-        std::vector<D2D1_RECT_F> hlRects;
-        if (ch == hlChapter && hlBlock >= 0 && ttsState_ != TtsState::Idle && utterIdx_ >= 0 &&
-            utterIdx_ < static_cast<int>(utterances_.size())) {
-            const Utterance& u = utterances_[static_cast<size_t>(utterIdx_)];
-            if (u.chapter == ch && u.block == hlBlock) {
-                lay->RangeRects(u.block, u.start, u.len, hlRects);
-                for (auto& r : hlRects) {
-                    r.left += contentAreaX_;
-                    r.right += contentAreaX_;
-                    r.top += baseY;
-                    r.bottom += baseY;
-                }
-            }
-        }
-
         const int blockCount = lay->BlockCount();
         for (int i = 0; i < blockCount && i < static_cast<int>(chapter.blocks.size()); ++i) {
             const float top = baseY + lay->BlockTop(i);
@@ -1486,13 +1466,6 @@ void MainWindow::PaintContent() {
                 const float x1 = baseX + contentW * 0.22f;
                 const float x2 = baseX + contentW * 0.78f;
                 rt_->FillRectangle(D2D1::RectF(x1, top, x2, top + 1.0f), brushBorder_.Get());
-            }
-
-            if (ch == hlChapter && i == hlBlock) {
-                for (const auto& r : hlRects) {
-                    D2D1_RECT_F hr = D2D1::RectF(r.left - 2.0f, r.top + 2.0f, r.right + 2.0f, r.bottom - 1.0f);
-                    FillRoundRect(hr, 4.0f, brushHighlight_.Get());
-                }
             }
 
             if (bl != nullptr && bl->isImage) {
@@ -2245,6 +2218,49 @@ void MainWindow::ScrollToHighlight() {
         scrollY_ = globalTop - viewH * 0.30f;
         ClampScroll();
     }
+}
+
+void MainWindow::SyncReadingUnderline() {
+    int ch = -1;
+    int block = -1;
+    int start = 0;
+    int len = 0;
+    if (hasDoc_ && ttsState_ != TtsState::Idle && utterIdx_ >= 0 &&
+        utterIdx_ < static_cast<int>(utterances_.size())) {
+        const Utterance& u = utterances_[static_cast<size_t>(utterIdx_)];
+        ch = u.chapter;
+        block = u.block;
+        start = u.start;
+        len = u.len;
+    }
+    if (ch == ulChapter_ && block == ulBlock_ && start == ulStart_ && len == ulLen_) {
+        return;
+    }
+    auto layoutOf = [this](int chapter) -> ChapterLayout* {
+        if (chapter < 0 || chapter >= static_cast<int>(chapterLayouts_.size())) {
+            return nullptr;
+        }
+        return chapterLayouts_[static_cast<size_t>(chapter)].layout.get();
+    };
+    if (ulChapter_ >= 0 && ulLen_ > 0) {
+        if (ChapterLayout* old = layoutOf(ulChapter_)) {
+            old->SetUnderline(ulBlock_, ulStart_, ulLen_, false);
+        }
+    }
+    ulChapter_ = -1;
+    ulBlock_ = -1;
+    ulStart_ = 0;
+    ulLen_ = 0;
+    if (ch >= 0 && len > 0) {
+        if (ChapterLayout* lay = layoutOf(ch)) {
+            lay->SetUnderline(block, start, len, true);
+            ulChapter_ = ch;
+            ulBlock_ = block;
+            ulStart_ = start;
+            ulLen_ = len;
+        }
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void MainWindow::SetRate(int rate) {
