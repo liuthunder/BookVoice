@@ -79,6 +79,8 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/app.cpp")
         d2d1
         dwrite
         sapi
+        winmm
+        runtimeobject
         ole32
         oleaut32
         user32
