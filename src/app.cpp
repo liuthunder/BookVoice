@@ -3091,7 +3091,6 @@ bool MainWindow::OnKeyDown(WPARAM key) {
                 scrollY_ -= contentAreaH_ * 0.86f;
                 ClampScroll();
                 InvalidateRect(hwnd_, nullptr, FALSE);
-                RefreshEink();
                 return true;
             }
             return false;
@@ -3100,7 +3099,6 @@ bool MainWindow::OnKeyDown(WPARAM key) {
                 scrollY_ += contentAreaH_ * 0.86f;
                 ClampScroll();
                 InvalidateRect(hwnd_, nullptr, FALSE);
-                RefreshEink();
                 return true;
             }
             return false;
