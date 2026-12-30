@@ -40,6 +40,9 @@ class Config {
   bool sidebarVisible = true;
   int marginX = 72;  // 正文左右留白（DIP）
   bool einkRefresh = true;  // 翻页时自动让墨水屏全屏刷新一次
+  // 文本光栅化方式：0=ClearType（彩色屏旧行为），1=灰度抗锯齿（默认，墨水屏友好），
+  // 2=灰度 + 强对比（笔画更黑，适合低灰阶/A2 快速刷新的墨水屏）。
+  int inkMode = 1;
   int winX = 0;
   int winY = 0;
   int winW = 1180;

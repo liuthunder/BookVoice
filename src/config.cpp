@@ -113,6 +113,7 @@ void Config::Load() {
     sidebarVisible = ParseInt(get(L"general", L"sidebar", L"1"), 1) != 0;
     marginX = std::clamp(ParseInt(get(L"general", L"marginX", L"72"), 72), 8, 600);
     einkRefresh = ParseInt(get(L"general", L"einkRefresh", L"1"), 1) != 0;
+    inkMode = std::clamp(ParseInt(get(L"general", L"inkMode", L"1"), 1), 0, 2);
     winX = ParseInt(get(L"general", L"winX", L"0"), 0);
     winY = ParseInt(get(L"general", L"winY", L"0"), 0);
     winW = std::clamp(ParseInt(get(L"general", L"winW", L"1180"), 1180), 720, 10000);
@@ -170,6 +171,7 @@ bool Config::Save() const {
     out += L"sidebar=" + std::wstring(sidebarVisible ? L"1" : L"0") + L"\r\n";
     out += L"marginX=" + std::to_wstring(marginX) + L"\r\n";
     out += L"einkRefresh=" + std::wstring(einkRefresh ? L"1" : L"0") + L"\r\n";
+    out += L"inkMode=" + std::to_wstring(inkMode) + L"\r\n";
     out += L"winX=" + std::to_wstring(winX) + L"\r\n";
     out += L"winY=" + std::to_wstring(winY) + L"\r\n";
     out += L"winW=" + std::to_wstring(winW) + L"\r\n";

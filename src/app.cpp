@@ -74,7 +74,7 @@ enum CommandId : int {
     kCmdFontMenu = 1015,    // 工具栏“字体”下拉菜单
     kCmdRegisterDefault = 1016,  // 设为默认打开程序（工具栏按钮已去掉，仅保留命令分支）
     kCmdRecentMenu = 1017,       // 工具栏“最近”下拉菜单
-    kCmdEinkRefresh = 1018,      // 工具栏“全刷”：让墨水屏清一次残影
+    kCmdEinkRefresh = 1018,      // 保留给内部命令表（界面不再提供按钮）
     kCmdReadFromHere = 1101,
     kCmdPauseResume = 1102,
     kCmdStopTts2 = 1103,
@@ -96,22 +96,23 @@ const MarginPreset kMarginPresets[] = {
     {16, L"很窄"}, {40, L"窄"}, {72, L"标准"}, {112, L"宽"}, {160, L"更宽"}, {240, L"超宽"},
 };
 
-// 白色背景主题
-constexpr UINT32 kColPaper = 0xFFFFFF;
-constexpr UINT32 kColSurface = 0xFFFFFF;
-constexpr UINT32 kColSidebar = 0xF7F7F7;
-constexpr UINT32 kColBorder = 0xE5E5E5;
-constexpr UINT32 kColText = 0x1F1F1F;
-constexpr UINT32 kColMuted = 0x7A7A7A;
+// 白色背景主题。这些不是 constexpr：ApplyInkPalette() 会按 inkMode 把文字/边框
+// 压到纯黑白（墨水屏灰阶极少，浅灰会被抖动成噪点）。
+inline UINT32 kColPaper = 0xFFFFFF;
+inline UINT32 kColSurface = 0xFFFFFF;
+inline UINT32 kColSidebar = 0xF7F7F7;
+inline UINT32 kColBorder = 0xE5E5E5;
+inline UINT32 kColText = 0x1F1F1F;
+inline UINT32 kColMuted = 0x7A7A7A;
 constexpr UINT32 kColAccent = 0xB4532A;
 constexpr UINT32 kColAccentHover = 0x9C4521;
 constexpr UINT32 kColAccentSoft = 0xF5E6DE;
-constexpr UINT32 kColCodeBg = 0xF3F4F6;
-constexpr UINT32 kColQuoteBar = 0xBDBDBD;
-constexpr UINT32 kColQuoteText = 0x4B5563;
-constexpr UINT32 kColHover = 0xF0F0F0;
-constexpr UINT32 kColScrollThumb = 0xC4C4C4;
-constexpr UINT32 kColScrollThumbHot = 0x9A9A9A;
+inline UINT32 kColCodeBg = 0xF3F4F6;
+inline UINT32 kColQuoteBar = 0xBDBDBD;
+inline UINT32 kColQuoteText = 0x4B5563;
+inline UINT32 kColHover = 0xF0F0F0;
+inline UINT32 kColScrollThumb = 0xC4C4C4;
+inline UINT32 kColScrollThumbHot = 0x9A9A9A;
 
 const wchar_t* const kFontFamilies[][2] = {
     {L"Microsoft YaHei", L"微软雅黑"},
@@ -196,6 +197,7 @@ bool MainWindow::RegisterWindowClass(HINSTANCE instance) {
 
 bool MainWindow::Create(const std::wstring& initialFile) {
     config_.Load();
+    ApplyInkPalette();
 
     // 配置里的窗口宽高以 DIP 记录，按系统 DPI 换算成物理像素。
     UINT sysDpi = 96;
@@ -333,9 +335,10 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam != SIZE_MINIMIZED) {
                 clientW_ = clientPxW_ / scale_;
                 clientH_ = clientPxH_ / scale_;
-                if (rt_) {
-                    rt_->Resize(D2D1::SizeU(static_cast<UINT32>(std::max(1, clientPxW_)),
-                                            static_cast<UINT32>(std::max(1, clientPxH_))));
+                if (hwndRt_) {
+                    hwndRt_->Resize(D2D1::SizeU(static_cast<UINT32>(std::max(1, clientPxW_)),
+                                                static_cast<UINT32>(std::max(1, clientPxH_))));
+                    rt_ = hwndRt_;
                 }
                 UpdateLayout();
                 EnsureLayout();
@@ -722,7 +725,8 @@ void MainWindow::CreateBrushes() {
 }
 
 bool MainWindow::EnsureRenderTarget() {
-    if (rt_) {
+    if (hwndRt_) {
+        rt_ = hwndRt_;
         return true;
     }
     if (!d2dFactory_ || clientPxW_ <= 0 || clientPxH_ <= 0) {
@@ -733,14 +737,76 @@ bool MainWindow::EnsureRenderTarget() {
     props.dpiY = dpi_;
     D2D1_HWND_RENDER_TARGET_PROPERTIES hprops =
         D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(static_cast<UINT32>(clientPxW_), static_cast<UINT32>(clientPxH_)));
-    HRESULT hr = d2dFactory_->CreateHwndRenderTarget(props, hprops, rt_.GetAddressOf());
-    if (FAILED(hr) || !rt_) {
-        rt_.Reset();
+    HRESULT hr = d2dFactory_->CreateHwndRenderTarget(props, hprops, hwndRt_.GetAddressOf());
+    if (FAILED(hr) || !hwndRt_) {
+        hwndRt_.Reset();
         return false;
     }
+    rt_ = hwndRt_;
     CreateBrushes();
     EnsureLogoBitmap();
+    ApplyInkRendering();
     return true;
+}
+
+// 墨水屏只有很少灰阶：浅灰底与浅灰字会被面板抖动成噪点，所以墨水模式下
+// 把正文压到纯黑、弱化文字加深、边框加深到可见，灰底一律拉白。
+void MainWindow::ApplyInkPalette() {
+    if (config_.inkMode <= 0) {
+        kColSidebar = 0xF7F7F7;
+        kColBorder = 0xE5E5E5;
+        kColText = 0x1F1F1F;
+        kColMuted = 0x7A7A7A;
+        kColCodeBg = 0xF3F4F6;
+        kColQuoteBar = 0xBDBDBD;
+        kColQuoteText = 0x4B5563;
+        kColHover = 0xF0F0F0;
+        kColScrollThumb = 0xC4C4C4;
+        kColScrollThumbHot = 0x9A9A9A;
+        return;
+    }
+    kColSidebar = 0xFFFFFF;
+    kColBorder = 0x9E9E9E;
+    kColText = 0x000000;
+    kColMuted = 0x555555;
+    kColCodeBg = 0xFFFFFF;
+    kColQuoteBar = 0x4A4A4A;
+    kColQuoteText = 0x1A1A1A;
+    kColHover = 0xE6E6E6;
+    kColScrollThumb = 0x808080;
+    kColScrollThumbHot = 0x4A4A4A;
+}
+
+// 墨水屏只有 1～16 级灰阶，ClearType 的子像素彩色边缘会变成灰噪，
+// 所以墨水模式一律走灰度抗锯齿，并用自定义渲染参数抵消 DWrite 默认 gamma
+// 造成的“笔画变细”。inkMode=3 更彻底：直接关掉抗锯齿，字形只有黑/白两级，
+// 面板再怎么抖动也不会出现字边灰噪。
+void MainWindow::ApplyInkRendering() {
+    if (!rt_) {
+        return;
+    }
+    if (config_.inkMode <= 0) {
+        rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+        rt_->SetTextRenderingParams(nullptr);
+        inkParams_.Reset();
+        return;
+    }
+    // inkMode=3 曾试过 D2D 的 ALIASED（字形二值、无灰边），但 HWND 目标不支持，
+    // EndDraw 会持续失败导致窗口不再重绘，所以 3 与 2 等价：灰度 + 强对比。
+    if (dwrite_) {
+        const FLOAT gamma = (config_.inkMode >= 2) ? 0.5f : 1.0f;
+        const FLOAT enhancedContrast = (config_.inkMode >= 2) ? 1.0f : 0.5f;
+        ComPtr<IDWriteRenderingParams> params;
+        HRESULT hr = dwrite_->CreateCustomRenderingParams(gamma, enhancedContrast, 0.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+                                                          DWRITE_RENDERING_MODE_NATURAL, params.GetAddressOf());
+        if (SUCCEEDED(hr) && params) {
+            inkParams_ = params;
+        }
+    }
+    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    if (inkParams_) {
+        rt_->SetTextRenderingParams(inkParams_.Get());
+    }
 }
 
 void MainWindow::EnsureLogoBitmap() {
@@ -853,6 +919,7 @@ void MainWindow::PaintImageBlock(const Block& block, const BlockLayout& bl, cons
 
 void MainWindow::DiscardRenderTarget() {
     rt_.Reset();
+    hwndRt_.Reset();
     logoBitmap_.Reset();
     imageCache_.clear();
     brushBg_.Reset();
@@ -879,8 +946,10 @@ void MainWindow::UpdateDpi(UINT dpi, const RECT* suggested) {
     }
     dpi_ = static_cast<float>(dpi);
     scale_ = dpi_ / 96.0f;
-    if (rt_) {
-        rt_->SetDpi(dpi_, dpi_);
+    if (hwndRt_) {
+        hwndRt_->SetDpi(dpi_, dpi_);
+        rt_ = hwndRt_;
+        ApplyInkRendering();
     }
     if (suggested != nullptr) {
         SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
@@ -943,7 +1012,6 @@ void MainWindow::BuildButtons() {
     };
     addRight(kCmdAbout, L"帮助", 48.0f, false);
     addRight(kCmdFullscreen, L"全屏", 48.0f, false);
-    addRight(kCmdEinkRefresh, L"全刷", 48.0f, false);
     if (hasDoc_) {
         addRight(kCmdStopTts, L"■ 停止", 62.0f, false);
         std::wstring ttsLabel = L"▶ 朗读";
@@ -2543,14 +2611,13 @@ void MainWindow::HandleMediaPlayPause() {
     ToggleReading();
 }
 
-void MainWindow::RefreshEink(bool manual) {
-    if (!manual && !config_.einkRefresh) {
+// 墨水屏清残影全部在后台完成：翻页（PgDn/PgUp 或滚轮滚满一屏）后自动发一次
+// DDC/CI 全刷命令，界面上不提供手动按钮，也不弹提示。
+void MainWindow::RefreshEink() {
+    if (!config_.einkRefresh) {
         return;
     }
-    const int sent = bv::RefreshEinkDisplay();
-    if (manual) {
-        SetStatus(sent > 0 ? L"已清墨水屏残影" : L"未找到 Dasung 墨水屏（或 DDC/CI 不可用）", 2000);
-    }
+    bv::RefreshEinkDisplay();
 }
 
 void MainWindow::ExecuteCommand(int id) {
@@ -2589,9 +2656,6 @@ void MainWindow::ExecuteCommand(int id) {
             return;
         case kCmdFullscreen:
             ToggleFullscreen();
-            return;
-        case kCmdEinkRefresh:
-            RefreshEink(true);
             return;
         case kCmdExit:
             PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -2964,7 +3028,7 @@ void MainWindow::OnMouseWheel(WPARAM wParam, LPARAM lParam) {
         einkScrollAccum_ += std::fabs(steps) * 108.0f;
         if (einkScrollAccum_ >= std::max(160.0f, contentAreaH_ * 0.86f)) {
             einkScrollAccum_ = 0.0f;
-            RefreshEink(false);
+            RefreshEink();
         }
     }
 }
@@ -3027,7 +3091,7 @@ bool MainWindow::OnKeyDown(WPARAM key) {
                 scrollY_ -= contentAreaH_ * 0.86f;
                 ClampScroll();
                 InvalidateRect(hwnd_, nullptr, FALSE);
-                RefreshEink(false);
+                RefreshEink();
                 return true;
             }
             return false;
@@ -3036,7 +3100,7 @@ bool MainWindow::OnKeyDown(WPARAM key) {
                 scrollY_ += contentAreaH_ * 0.86f;
                 ClampScroll();
                 InvalidateRect(hwnd_, nullptr, FALSE);
-                RefreshEink(false);
+                RefreshEink();
                 return true;
             }
             return false;

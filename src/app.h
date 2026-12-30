@@ -94,6 +94,10 @@ class MainWindow {
   bool EnsureRenderTarget();
   void DiscardRenderTarget();
   void UpdateDpi(UINT dpi, const RECT* suggested);
+  // 按 config_.inkMode 设置文本抗锯齿与 DWrite 渲染参数（墨水屏需要灰度、禁子像素）。
+  void ApplyInkRendering();
+  // 按 config_.inkMode 调整主题色（纯黑白 + 可见边框）。
+  void ApplyInkPalette();
 
   // --- 布局计算 ---
   void UpdateLayout();
@@ -174,7 +178,7 @@ class MainWindow {
   void SetMarginX(int margin);
   void TogglePlaybackFromUi();
   void HandleMediaPlayPause();
-  void RefreshEink(bool manual);  // 让墨水屏全刷；manual=true 时无屏也会给提示
+  void RefreshEink();  // 后台让墨水屏全刷（翻页后自动调用，无界面按钮）
 
   // --- 输入 ---
   D2D1_POINT_2F ToDip(LPARAM lParam) const;
@@ -239,7 +243,9 @@ class MainWindow {
   // 绘图资源
   Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
   Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
-  Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
+  Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndRt_;
+  // 当前绘制目标，通常就是 hwndRt_（留作离屏目标的扩展点）。
+  Microsoft::WRL::ComPtr<ID2D1RenderTarget> rt_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushBg_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushSurface_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brushSidebar_;
@@ -276,6 +282,7 @@ class MainWindow {
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtRecentPct_;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> fmtHint_;
   Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis_;
+  Microsoft::WRL::ComPtr<IDWriteRenderingParams> inkParams_;
 
   float dpi_ = 96.0f;
   float scale_ = 1.0f;
