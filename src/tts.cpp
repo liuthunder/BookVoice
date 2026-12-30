@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cwctype>
 #include <cstring>
 #include <mutex>
@@ -134,11 +135,18 @@ BYTE* BufferBytes(IBuffer* buffer, UINT32* size) {
     return data;
 }
 
-// WinRT 语速：SAPI 的 rate(-10..10) 换算成倍率。rate=8 → 1.8 倍。
-double RateToSpeakingRate(int rate) {
-    const double r = static_cast<double>(rate);
-    const double mult = r >= 0.0 ? 1.0 + r * 0.10 : 1.0 + r * 0.05;
-    return std::clamp(mult, 0.5, 3.0);
+// 语速档位（-3..10 共 8 档）换算成“相对正常语速的倍率”。
+// 按用户要求整体提速：最慢档就等于以前的正常速度（1.0 倍），极速 3.0 倍。
+double SpeedMultiplier(int rate) {
+    return std::clamp(1.0 + (static_cast<double>(rate) + 3.0) * (2.0 / 13.0), 1.0, 3.0);
+}
+
+// SAPI 的 SetRate(-10..10) 约等于 3^(r/10) 倍速，这里反解出最接近的整数档。
+int SapiRateForMultiplier(double mult) {
+    if (mult <= 1.0) {
+        return 0;
+    }
+    return std::clamp(static_cast<int>(std::lround(10.0 * std::log(mult) / std::log(3.0))), 0, 10);
 }
 
 struct WavView {
@@ -403,7 +411,7 @@ void TtsEngine::Impl::ThreadMain() {
             text = pendingText;
             pendingText.clear();
             voiceId = selectedId;
-            speakingRate = RateToSpeakingRate(rate);
+            speakingRate = SpeedMultiplier(rate);
         }
         if (text.empty()) {
             continue;
@@ -610,7 +618,7 @@ bool TtsEngine::Init(std::wstring* error) {
 
     if (voices_.empty()) {
         // 没有枚举到列表也继续使用默认语音。
-        voice_->SetRate(rate_);
+        voice_->SetRate(SapiRateForMultiplier(SpeedMultiplier(rate_)));
         voice_->SetVolume(100);
         return true;
     }
@@ -651,7 +659,7 @@ bool TtsEngine::ApplyVoice(int index) {
     }
     useWinRt_ = false;
     selectedVoice_ = index;
-    voice_->SetRate(rate_);
+    voice_->SetRate(SapiRateForMultiplier(SpeedMultiplier(rate_)));
     voice_->SetVolume(100);
     return true;
 }
@@ -675,7 +683,7 @@ bool TtsEngine::SelectVoiceByIndex(int index) {
 void TtsEngine::SetRate(int rate) {
     rate_ = std::clamp(rate, -10, 10);
     if (voice_ != nullptr) {
-        voice_->SetRate(rate_);
+        voice_->SetRate(SapiRateForMultiplier(SpeedMultiplier(rate_)));
     }
     if (impl_ != nullptr) {
         std::lock_guard<std::mutex> lock(impl_->mtx);
