@@ -39,6 +39,7 @@ class Config {
   int rate = 0;
   bool sidebarVisible = true;
   int marginX = 72;  // 正文左右留白（DIP）
+  bool einkRefresh = true;  // 翻页时自动让墨水屏全屏刷新一次
   int winX = 0;
   int winY = 0;
   int winW = 1180;

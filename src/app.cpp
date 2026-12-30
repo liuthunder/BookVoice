@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cwchar>
 
+#include "eink.h"
 #include "file_assoc.h"
 #include "resource.h"
 #include "util.h"
@@ -73,6 +74,7 @@ enum CommandId : int {
     kCmdFontMenu = 1015,    // 工具栏“字体”下拉菜单
     kCmdRegisterDefault = 1016,  // 设为默认打开程序（工具栏按钮已去掉，仅保留命令分支）
     kCmdRecentMenu = 1017,       // 工具栏“最近”下拉菜单
+    kCmdEinkRefresh = 1018,      // 工具栏“全刷”：让墨水屏清一次残影
     kCmdReadFromHere = 1101,
     kCmdPauseResume = 1102,
     kCmdStopTts2 = 1103,
@@ -941,6 +943,7 @@ void MainWindow::BuildButtons() {
     };
     addRight(kCmdAbout, L"帮助", 48.0f, false);
     addRight(kCmdFullscreen, L"全屏", 48.0f, false);
+    addRight(kCmdEinkRefresh, L"全刷", 48.0f, false);
     if (hasDoc_) {
         addRight(kCmdStopTts, L"■ 停止", 62.0f, false);
         std::wstring ttsLabel = L"▶ 朗读";
@@ -2540,6 +2543,16 @@ void MainWindow::HandleMediaPlayPause() {
     ToggleReading();
 }
 
+void MainWindow::RefreshEink(bool manual) {
+    if (!manual && !config_.einkRefresh) {
+        return;
+    }
+    const int sent = bv::RefreshEinkDisplay();
+    if (manual) {
+        SetStatus(sent > 0 ? L"已清墨水屏残影" : L"未找到 Dasung 墨水屏（或 DDC/CI 不可用）", 2000);
+    }
+}
+
 void MainWindow::ExecuteCommand(int id) {
     switch (id) {
         case kCmdOpen:
@@ -2576,6 +2589,9 @@ void MainWindow::ExecuteCommand(int id) {
             return;
         case kCmdFullscreen:
             ToggleFullscreen();
+            return;
+        case kCmdEinkRefresh:
+            RefreshEink(true);
             return;
         case kCmdExit:
             PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -2943,6 +2959,14 @@ void MainWindow::OnMouseWheel(WPARAM wParam, LPARAM lParam) {
     scrollY_ -= steps * 108.0f;
     ClampScroll();
     InvalidateRect(hwnd_, nullptr, FALSE);
+    // 滚轮累计滚动满一屏，按“翻页”处理，让墨水屏全刷一次
+    if (config_.einkRefresh) {
+        einkScrollAccum_ += std::fabs(steps) * 108.0f;
+        if (einkScrollAccum_ >= std::max(160.0f, contentAreaH_ * 0.86f)) {
+            einkScrollAccum_ = 0.0f;
+            RefreshEink(false);
+        }
+    }
 }
 
 bool MainWindow::OnKeyDown(WPARAM key) {
@@ -3003,6 +3027,7 @@ bool MainWindow::OnKeyDown(WPARAM key) {
                 scrollY_ -= contentAreaH_ * 0.86f;
                 ClampScroll();
                 InvalidateRect(hwnd_, nullptr, FALSE);
+                RefreshEink(false);
                 return true;
             }
             return false;
@@ -3011,6 +3036,7 @@ bool MainWindow::OnKeyDown(WPARAM key) {
                 scrollY_ += contentAreaH_ * 0.86f;
                 ClampScroll();
                 InvalidateRect(hwnd_, nullptr, FALSE);
+                RefreshEink(false);
                 return true;
             }
             return false;

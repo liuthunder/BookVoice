@@ -174,6 +174,7 @@ class MainWindow {
   void SetMarginX(int margin);
   void TogglePlaybackFromUi();
   void HandleMediaPlayPause();
+  void RefreshEink(bool manual);  // 让墨水屏全刷；manual=true 时无屏也会给提示
 
   // --- 输入 ---
   D2D1_POINT_2F ToDip(LPARAM lParam) const;
@@ -305,6 +306,7 @@ class MainWindow {
   bool draggingScrollbar_ = false;
   bool scrollbarDragActive_ = false;
   float dragOffsetY_ = 0.0f;
+  float einkScrollAccum_ = 0.0f;  // 滚轮累计滚动量：满一屏触发一次墨水屏全刷
   bool mouseTracking_ = false;
   int pressedButtonId_ = 0;
   int ctxChapter_ = -1;
